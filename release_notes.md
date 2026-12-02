@@ -4,8 +4,8 @@
 
 | Package | Version |
 |---|---|
-| `Microsoft.Azure.WebJobs.Extensions.DurableTask` | `3.19.0` |
-| `Microsoft.Azure.Functions.Worker.Extensions.DurableTask` | `1.22.0` |
+| `Microsoft.Azure.WebJobs.Extensions.DurableTask` | `3.20.0` |
+| `Microsoft.Azure.Functions.Worker.Extensions.DurableTask` | `1.23.0` |
 | `Microsoft.Azure.Functions.Worker.Extensions.DurableTask.AzureBlobPayloads` | `1.1.0` |
 | `Microsoft.Azure.WebJobs.Extensions.DurableTask.FunctionsScale` | `1.1.0` |
 
@@ -30,7 +30,7 @@ These minor releases incorporate the dependency updates from #3597. FunctionsSca
 
 ### Dependency Updates
 
-- Updated the required host extension to `3.19.0` in worker `1.22.0` to align the dependency-update release set. (#3597)
+- Updated the required host extension to `3.20.0` in worker `1.23.0`.
 - Updated `Microsoft.DurableTask.Client.Grpc`, `Microsoft.DurableTask.Worker.Grpc`, and `Microsoft.DurableTask.Abstractions` to 1.28.0, including entity-scheduled orchestration tags, external payload auto-purge support, and the fix for external-event loss after canceled waits in the isolated worker.
 - Updated `Microsoft.DurableTask.LargePayloadPurge.Abstractions` to 1.28.0 to align purge contracts with the SDK client models.
 - Updated `Microsoft.DurableTask.Analyzers` to 1.28.0 and the test source generator reference to the stable `Microsoft.DurableTask.Generators` 1.0.0 release.
