@@ -190,8 +190,13 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
 
         private static (string Name, string Assembly) ParseTypeName(string metadata)
         {
+            if (string.IsNullOrEmpty(metadata))
+            {
+                return default;
+            }
+
             // The writer uses simple assembly names; entity responses can include version and other qualifiers.
-            int separator = metadata?.IndexOf(',') ?? -1;
+            int separator = metadata.IndexOf(',');
             if (separator < 0)
             {
                 return default;
