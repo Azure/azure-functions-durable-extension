@@ -9,6 +9,8 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
 {
     internal class ResponseMessage
     {
+        internal const string OutOfProcErrorType = "Error";
+
         [JsonProperty(PropertyName = "result")]
         public string Result { get; set; }
 
@@ -57,6 +59,11 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
         {
             if (this.IsException)
             {
+                if (errorDataConverter is RestrictedExceptionDataConverter restrictedConverter)
+                {
+                    throw restrictedConverter.DeserializeEntityException(this.Result, this.ExceptionType);
+                }
+
                 Exception e = null;
 
                 // This path assumes a runtime-generated entity response from the protected task hub.

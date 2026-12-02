@@ -216,10 +216,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
                     innerContext.MessageDataConverter = this.messageDataConverter;
                 }
 
-                if (!this.errorDataConverter.IsDefault)
-                {
-                    innerContext.ErrorDataConverter = this.errorDataConverter;
-                }
+                this.Config.ConfigureOrchestrationErrorDataConverter(innerContext);
 
                 if (this.NumberEventsToReceive > 0)
                 {
@@ -694,7 +691,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
                     var responseMessage = new ResponseMessage()
                     {
                         Result = result.Result,
-                        ExceptionType = result.IsError ? "Error" : null,
+                        ExceptionType = result.IsError ? ResponseMessage.OutOfProcErrorType : null,
                     };
                     this.context.SendResponseMessage(target, request.Id, responseMessage, !result.IsError);
                 }
