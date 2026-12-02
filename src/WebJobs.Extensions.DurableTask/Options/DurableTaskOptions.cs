@@ -259,6 +259,16 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
         public bool StoreInputsInOrchestrationHistory { get; set; } = false;
 
         /// <summary>
+        /// Gets or sets whether to restrict legacy CLR exception deserialization to built-in supported types.
+        /// The default is <c>false</c>.
+        /// </summary>
+        /// <remarks>
+        /// When enabled, unsupported exceptions become generic failures and custom error serializer settings
+        /// apply only when writing errors. Ordinary payload serialization and structured failure details are unchanged.
+        /// </remarks>
+        public bool UseRestrictedExceptionDeserialization { get; set; }
+
+        /// <summary>
         /// If UseAppLease is true, gets or sets the AppLeaseOptions used for acquiring the lease to start the application.
         /// </summary>
         public AppLeaseOptions AppLeaseOptions { get; set; } = AppLeaseOptions.DefaultOptions;
