@@ -29,6 +29,11 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
         {
         }
 
+        internal OperationErrorException(string errorMessage, Exception innerException)
+            : base(errorMessage, innerException)
+        {
+        }
+
         /// <summary>
         /// Initializes a new instance of the <see cref="OperationErrorException"/> class with serialized data.
         /// </summary>

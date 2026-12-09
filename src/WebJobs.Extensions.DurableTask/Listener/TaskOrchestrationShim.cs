@@ -63,10 +63,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
                 innerContext.MessageDataConverter = this.config.MessageDataConverter;
             }
 
-            if (!this.config.ErrorDataConverter.IsDefault)
-            {
-                innerContext.ErrorDataConverter = this.config.ErrorDataConverter;
-            }
+            this.config.ConfigureOrchestrationErrorDataConverter(innerContext);
 
             this.context.InnerContext = innerContext;
             this.context.RawInput = serializedInput;

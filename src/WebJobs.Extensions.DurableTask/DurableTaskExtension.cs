@@ -154,7 +154,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
             this.durableHttpClient = durableHttpClientFactory.GetClient(durableHttpMessageHandlerFactory);
 
             this.MessageDataConverter = CreateMessageDataConverter(messageSerializerSettingsFactory);
-            this.ErrorDataConverter = this.CreateErrorDataConverter(errorSerializerSettingsFactory);
+            this.ErrorDataConverter = this.CreateErrorDataConverter(errorSerializerSettingsFactory, logger);
 
             this.TypedCodeProvider = new TypedCodeProvider();
             this.TypedCodeProvider.Initialize();
@@ -314,17 +314,41 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
             return new MessagePayloadDataConverter(messageSerializerSettingsFactory.CreateJsonSerializerSettings(), isDefault);
         }
 
-        private MessagePayloadDataConverter CreateErrorDataConverter(IErrorSerializerSettingsFactory errorSerializerSettingsFactory)
+        private MessagePayloadDataConverter CreateErrorDataConverter(IErrorSerializerSettingsFactory errorSerializerSettingsFactory, ILogger logger)
         {
-            bool isDefault;
             if (errorSerializerSettingsFactory == null)
             {
                 errorSerializerSettingsFactory = new ErrorSerializerSettingsFactory();
             }
 
-            isDefault = errorSerializerSettingsFactory is ErrorSerializerSettingsFactory;
+            bool isDefault = errorSerializerSettingsFactory is ErrorSerializerSettingsFactory;
+            var converter = new MessagePayloadDataConverter(errorSerializerSettingsFactory.CreateJsonSerializerSettings(), isDefault);
+            if (!this.Options.UseRestrictedExceptionDeserialization)
+            {
+                return converter;
+            }
 
-            return new MessagePayloadDataConverter(errorSerializerSettingsFactory.CreateJsonSerializerSettings(), isDefault);
+            if (!isDefault)
+            {
+                logger.LogWarning(
+                    "{Option} is enabled; custom {Factory} settings apply to writing errors only. Unsupported error formats are read as generic failures.",
+                    nameof(DurableTaskOptions.UseRestrictedExceptionDeserialization),
+                    nameof(IErrorSerializerSettingsFactory));
+            }
+
+            return new RestrictedExceptionDataConverter(converter);
+        }
+
+        internal void ConfigureOrchestrationErrorDataConverter(OrchestrationContext context)
+        {
+            if (this.ErrorDataConverter is RestrictedExceptionDataConverter restricted)
+            {
+                context.ErrorDataConverter = restricted.WithContextWriter(context.ErrorDataConverter);
+            }
+            else if (!this.ErrorDataConverter.IsDefault)
+            {
+                context.ErrorDataConverter = this.ErrorDataConverter;
+            }
         }
 
         internal static IDurabilityProviderFactory GetDurabilityProviderFactory(DurableTaskOptions options, ILogger logger, IEnumerable<IDurabilityProviderFactory> orchestrationServiceFactories)
