@@ -173,6 +173,46 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
             Assert.Equal(callbacks, DeserializationSentinel.CallbackCount);
         }
 
+        [Fact]
+        public void ReadsSharedInnerExceptionFirstWrittenInData()
+        {
+            int callbacks = DeserializationSentinel.CallbackCount;
+            var cause = new InvalidOperationException("shared failure", new TimeoutException("nested failure"));
+            var original = new TimeoutException("outer failure", cause);
+            original.Data["causes"] = new[] { cause };
+            cause.Data["detail"] = new DeserializationSentinel();
+            var settings = new ErrorSerializerSettingsFactory().CreateJsonSerializerSettings();
+            settings.TypeNameHandling = TypeNameHandling.All;
+            settings.PreserveReferencesHandling = PreserveReferencesHandling.All;
+            var writer = new MessagePayloadDataConverter(settings, isDefault: false);
+            string history = Utils.SerializeCause(original, writer);
+            var stored = JObject.Parse(history);
+            string id = (string)stored["Data"]?["causes"]?["$values"]?[0]?["$id"];
+            Assert.NotNull(id);
+            Assert.Equal(id, (string)stored["InnerException"]?["$ref"]);
+
+            var replayed = Assert.IsType<TimeoutException>(Utils.RetrieveCause(history, new RestrictedExceptionDataConverter(writer)));
+            var inner = Assert.IsType<InvalidOperationException>(replayed.InnerException);
+            Assert.Equal(cause.Message, inner.Message);
+            Assert.Equal("nested failure", Assert.IsType<TimeoutException>(inner.InnerException).Message);
+            Assert.Empty(replayed.Data);
+            Assert.Empty(inner.Data);
+            Assert.Equal(callbacks, DeserializationSentinel.CallbackCount);
+        }
+
+        [Fact]
+        public void PreservesStoredStackTraceAsText()
+        {
+            Exception original = Record.Exception(() => Functions.FailActivity("activity failure"));
+            string history = Utils.SerializeCause(new TimeoutException("outer failure", original), LegacyConverter);
+
+            var replayed = Assert.IsType<TimeoutException>(Utils.RetrieveCause(history, new RestrictedExceptionDataConverter(LegacyConverter)));
+            var cause = Assert.IsType<InvalidOperationException>(replayed.InnerException);
+            Assert.Contains(nameof(Functions.FailActivity), original.StackTrace);
+            Assert.Contains(original.StackTrace, cause.StackTrace);
+            Assert.Null(replayed.StackTrace);
+        }
+
         [Theory]
         [InlineData(false, false)]
         [InlineData(true, false)]
@@ -273,6 +313,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
         [InlineData("\"inner message\"", "inner message")]
         [InlineData("{\"$ref\":\"missing\",\"Message\":\"missing target\"}", "missing target")]
         [InlineData("{\"$ref\":\"root\",\"Message\":\"cyclic target\"}", "cyclic target")]
+        [InlineData("{\"$ref\":\"root\"}", "outer message")]
         public void KeepsAvailableMessagesForStringOrUnresolvableInnerFailures(string inner, string message)
         {
             string history = $"{{\"$id\":\"root\",\"Message\":\"outer message\",\"InnerException\":{inner}}}";

@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
+using System.Runtime.ExceptionServices;
 using DurableTask.Core.Serializing;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -79,7 +80,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
 
             try
             {
-                // Skip unrelated subtrees iteratively. Bound only the exception nodes we retain and traverse.
+                // Skip unrelated subtrees iteratively. Scan Data for reference targets on a separate budget.
                 using var text = new StringReader(data);
                 using var reader = new JsonTextReader(text) { DateParseHandling = DateParseHandling.None, MaxDepth = null };
                 if (!ReadNext(reader))
@@ -95,10 +96,11 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
                 }
 
                 int remainingNodes = MaxExceptionNodes;
-                var details = (JObject)ReadDetails(reader, depth: 1, ref remainingNodes);
+                var dataScan = new DataReferenceScan();
+                var details = (JObject)ReadDetails(reader, depth: 1, ref remainingNodes, dataScan);
                 return ReadNext(reader)
                     ? new FunctionFailedException(UnreadableDetails)
-                    : new ExceptionReader(details).Read(details, entityExceptionType);
+                    : new ExceptionReader(details, dataScan.Targets).Read(details, entityExceptionType);
             }
             catch (JsonReaderException)
             {
@@ -106,11 +108,18 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
             }
         }
 
-        private static JToken ReadDetails(JsonReader reader, int depth, ref int remainingNodes, bool collection = false)
+        private static JToken ReadDetails(
+            JsonReader reader, int depth, ref int remainingNodes, DataReferenceScan dataScan, bool collection = false, bool inData = false)
         {
             if (depth > MaxExceptionDepth || remainingNodes == 0)
             {
                 reader.Skip();
+                return null;
+            }
+
+            if (inData && !collection && reader.TokenType == JsonToken.StartArray)
+            {
+                dataScan.Read(reader, depth);
                 return null;
             }
 
@@ -120,7 +129,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
                 var causes = new JArray();
                 while (ReadNext(reader) && reader.TokenType != JsonToken.EndArray)
                 {
-                    JToken cause = ReadDetails(reader, depth, ref remainingNodes);
+                    JToken cause = ReadDetails(reader, depth, ref remainingNodes, dataScan, inData: inData);
                     if (cause != null)
                     {
                         causes.Add(cause);
@@ -160,21 +169,31 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
                     (!collection && (property == "$type" ||
                         string.Equals(property, "Message", StringComparison.OrdinalIgnoreCase) ||
                         string.Equals(property, "ErrorMessage", StringComparison.OrdinalIgnoreCase) ||
-                        string.Equals(property, "ParamName", StringComparison.OrdinalIgnoreCase))))
+                        string.Equals(property, "ParamName", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(property, "StackTraceString", StringComparison.OrdinalIgnoreCase))))
                 {
                     details[property] = new JValue(ReadString(reader));
+                    if (inData)
+                    {
+                        dataScan.Read(reader, depth + 1);
+                    }
                 }
-                else if (collection && property == "$values" && reader.TokenType == JsonToken.StartArray)
+                else if ((collection || inData) && property == "$values" && reader.TokenType == JsonToken.StartArray)
                 {
-                    details[property] = ReadDetails(reader, depth, ref remainingNodes, collection: true);
+                    details[property] = ReadDetails(
+                        reader, collection ? depth : depth + 1, ref remainingNodes, dataScan, collection: true, inData: inData);
                 }
                 else if (!collection && string.Equals(property, "InnerException", StringComparison.OrdinalIgnoreCase))
                 {
-                    details[property] = ReadDetails(reader, depth + 1, ref remainingNodes);
+                    details[property] = ReadDetails(reader, depth + 1, ref remainingNodes, dataScan, inData: inData);
                 }
                 else if (!collection && string.Equals(property, "InnerExceptions", StringComparison.OrdinalIgnoreCase))
                 {
-                    details[property] = ReadDetails(reader, depth + 1, ref remainingNodes, collection: true);
+                    details[property] = ReadDetails(reader, depth + 1, ref remainingNodes, dataScan, collection: true, inData: inData);
+                }
+                else if (inData || (!collection && string.Equals(property, "Data", StringComparison.OrdinalIgnoreCase)))
+                {
+                    dataScan.Read(reader, depth + 1);
                 }
 
                 reader.Skip();
@@ -183,6 +202,11 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
             if (reader.TokenType != JsonToken.EndObject)
             {
                 throw new JsonReaderException(UnreadableDetails);
+            }
+
+            if (inData && ReadString(details["$id"]) != null)
+            {
+                dataScan.Targets.Add(details);
             }
 
             return details;
@@ -216,6 +240,8 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
 
         private static string ReadField(JObject details, string name) => ReadString(details.GetValue(name, StringComparison.OrdinalIgnoreCase));
 
+        private static string ReadMessage(JObject details) => ReadField(details, "Message") ?? ReadField(details, "ErrorMessage");
+
         private static string ReadString(JsonReader reader) => reader.TokenType == JsonToken.String ? (string)reader.Value : null;
 
         private static bool ReadNext(JsonReader reader)
@@ -231,16 +257,48 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
             return false;
         }
 
+        private sealed class DataReferenceScan
+        {
+            private int remainingNodes = MaxExceptionNodes;
+
+            internal List<JObject> Targets { get; } = new List<JObject>();
+
+            internal void Read(JsonReader reader, int depth)
+            {
+                if (depth > MaxExceptionDepth || this.remainingNodes == 0)
+                {
+                    reader.Skip();
+                }
+                else if (reader.TokenType == JsonToken.StartObject)
+                {
+                    ReadDetails(reader, depth, ref this.remainingNodes, this, inData: true);
+                }
+                else if (reader.TokenType == JsonToken.StartArray)
+                {
+                    this.remainingNodes--;
+                    while (ReadNext(reader) && reader.TokenType != JsonToken.EndArray)
+                    {
+                        this.Read(reader, depth + 1);
+                        reader.Skip();
+                    }
+
+                    if (reader.TokenType != JsonToken.EndArray)
+                    {
+                        throw new JsonReaderException(UnreadableDetails);
+                    }
+                }
+            }
+        }
+
         private sealed class ExceptionReader
         {
             private readonly Dictionary<string, JObject> references = new Dictionary<string, JObject>(StringComparer.Ordinal);
             private readonly HashSet<JObject> active = new HashSet<JObject>(ReferenceEqualityComparer.Instance);
             private int remainingNodes = MaxExceptionNodes;
 
-            internal ExceptionReader(JObject root)
+            internal ExceptionReader(JObject root, IEnumerable<JObject> dataTargets)
             {
-                // Only projected exception and collection nodes can be reference targets.
-                foreach (JObject details in root.DescendantsAndSelf().OfType<JObject>())
+                foreach (JObject details in root.DescendantsAndSelf().OfType<JObject>().Concat(dataTargets))
                 {
                     if (ReadString(details["$id"]) is string id && !this.references.TryAdd(id, details))
                     {
@@ -257,14 +315,26 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
                 }
 
                 this.remainingNodes--;
-                if (!this.TryResolve(details, out JObject resolved) || !this.active.Add(resolved))
+                if (!this.TryResolve(details, out JObject resolved))
                 {
-                    return new FunctionFailedException(ReadField(details, "Message") ?? ReadField(details, "ErrorMessage") ?? MissingMessage);
+                    return new FunctionFailedException(ReadMessage(details) ?? MissingMessage);
+                }
+
+                if (!this.active.Add(resolved))
+                {
+                    return new FunctionFailedException(ReadMessage(details) ?? ReadMessage(resolved) ?? MissingMessage);
                 }
 
                 try
                 {
-                    return this.ReadResolved(resolved, entityExceptionType, depth);
+                    Exception exception = this.ReadResolved(resolved, entityExceptionType, depth);
+                    string stackTrace = ReadField(resolved, "StackTraceString");
+                    if (!string.IsNullOrEmpty(stackTrace))
+                    {
+                        ExceptionDispatchInfo.SetRemoteStackTrace(exception, stackTrace);
+                    }
+
+                    return exception;
                 }
                 finally
                 {
@@ -274,7 +344,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
 
             private Exception ReadResolved(JObject details, string entityExceptionType, int depth)
             {
-                string message = ReadField(details, "Message") ?? ReadField(details, "ErrorMessage");
+                string message = ReadMessage(details);
                 JToken metadata = details["$type"];
                 (string Name, string Assembly) entityType = ParseTypeName(entityExceptionType);
                 (string Name, string Assembly) payloadType = metadata == null ? entityType : ParseTypeName(ReadString(metadata));

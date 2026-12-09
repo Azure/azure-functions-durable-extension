@@ -264,7 +264,8 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
         /// </summary>
         /// <remarks>
         /// When enabled, unsupported exceptions become generic failures and custom error serializer settings
-        /// apply only when writing errors. Ordinary payload serialization and structured failure details are unchanged.
+        /// apply only when writing errors. Stored stack traces are preserved as text without restoring exception data.
+        /// Ordinary payload serialization and structured failure details are unchanged.
         /// </remarks>
         public bool UseRestrictedExceptionDeserialization { get; set; }
 
