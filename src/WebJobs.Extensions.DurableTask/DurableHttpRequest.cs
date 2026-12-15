@@ -201,7 +201,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
                         return CreateManagedIdentityTokenSource(jsonObject);
                     }
 
-                    throw new NotSupportedException($"The token source kind '{kindValue.ToString(Formatting.None)}' is not supported.");
+                    throw new NotSupportedException($"The token source kind '{MessagePayloadDataConverter.SerializeToken(kindValue)}' is not supported.");
                 }
                 else if (jsonObject.TryGetValue("$type", StringComparison.Ordinal, out JToken clrTypeValue))
                 {
@@ -260,7 +260,9 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
                     string serializedTypeName = string.IsNullOrWhiteSpace(assemblyName) ? typeName : $"{typeName}, {assemblyName}";
                     JObject jsonObject = JObject.FromObject(value, GetTokenSourceSerializer(serializer));
                     jsonObject.AddFirst(new JProperty("$type", serializedTypeName));
-                    jsonObject.WriteTo(writer);
+
+                    // The single-argument overload is unavailable on hosts using Json.NET before 13.0.4.
+                    jsonObject.WriteTo(writer, Array.Empty<JsonConverter>());
                 }
             }
 
