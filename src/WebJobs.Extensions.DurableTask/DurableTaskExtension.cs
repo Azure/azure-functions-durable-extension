@@ -147,7 +147,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
 
             if (durableHttpMessageHandlerFactory == null)
             {
-                durableHttpMessageHandlerFactory = new DurableHttpMessageHandlerFactory();
+                durableHttpMessageHandlerFactory = new DurableHttpMessageHandlerFactory(options);
             }
 
             DurableHttpClientFactory durableHttpClientFactory = new DurableHttpClientFactory();
