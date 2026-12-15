@@ -65,6 +65,8 @@
     <PackageReference Include="Microsoft.Azure.WebJobs.Extensions.DurableTask.Analyzers" />
     <PackageReference Include="Microsoft.Extensions.Azure" />
     <PackageReference Include="Microsoft.Extensions.Http" Condition="'$(TargetFramework)' != 'net10.0'" VersionOverride="8.0.1" />
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Core" />
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Formatters.Json" />
     <PackageReference Include="Microsoft.AspNetCore.Mvc.WebApiCompatShim" />
     <PackageReference Include="Microsoft.AspNetCore.WebUtilities" />
     <PackageReference Include="Microsoft.Azure.DurableTask.ApplicationInsights" />
@@ -81,9 +83,11 @@
     <PackageReference Include="System.Text.Json" VersionOverride="8.0.6" />
   </ItemGroup>
 
-  <!-- Preserve the patched minimum for package consumers; the Functions host still supplies its own assembly. -->
-  <Target Name="PreserveWebUtilitiesDependency" AfterTargets="AddPrunePackageReferences">
+  <!-- Preserve patched minimums for package consumers; the Functions host still supplies its own assemblies. -->
+  <Target Name="PreserveAspNetCoreDependencies" AfterTargets="AddPrunePackageReferences">
     <ItemGroup>
+      <PrunePackageReference Remove="Microsoft.AspNetCore.Mvc.Core" />
+      <PrunePackageReference Remove="Microsoft.AspNetCore.Mvc.Formatters.Json" />
       <PrunePackageReference Remove="Microsoft.AspNetCore.WebUtilities" />
     </ItemGroup>
   </Target>
