@@ -152,8 +152,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
             // Newtonsoft should take care of removing newlines for us.
             // It is also important to specify no formatting to avoid
             // pretty printing.
-            string logString = json.ToString(Newtonsoft.Json.Formatting.None);
-            return logString;
+            return MessagePayloadDataConverter.SerializeToken(json);
         }
 
         /// <summary>
