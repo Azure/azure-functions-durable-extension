@@ -50,7 +50,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
             JToken json = value as JToken;
             if (json != null)
             {
-                serializedJson = json.ToString(Formatting.None);
+                serializedJson = SerializeToken(json);
             }
             else
             {
@@ -73,6 +73,10 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
 
             return serializedJson;
         }
+
+        // Pass converters explicitly: Functions hosts with Json.NET before 13.0.4 lack ToString(Formatting).
+        internal static string SerializeToken(JToken token, Formatting formatting = Formatting.None)
+            => token.ToString(formatting, Array.Empty<JsonConverter>());
 
         public static JToken ConvertToJToken(string input)
         {

@@ -102,7 +102,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
             {
                 if (obj is JToken jtoken)
                 {
-                    this.Input = jtoken.ToString(Formatting.None);
+                    this.Input = MessagePayloadDataConverter.SerializeToken(jtoken);
                 }
                 else
                 {

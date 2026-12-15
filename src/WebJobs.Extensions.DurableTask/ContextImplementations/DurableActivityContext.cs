@@ -2,7 +2,6 @@
 // Licensed under the MIT License. See LICENSE in the project root for license information.
 
 using System;
-using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
 namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
@@ -131,7 +130,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
                 return jToken.ToObject(destinationType);
             }
 
-            string serializedValue = jToken.ToString(Formatting.None);
+            string serializedValue = MessagePayloadDataConverter.SerializeToken(jToken);
 
             if (this.rawInput) // the "modern" OOProc protocol case
             {
@@ -175,7 +174,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
                 JToken json = output as JToken;
                 if (json != null)
                 {
-                    this.serializedOutput = json.ToString(Formatting.None);
+                    this.serializedOutput = MessagePayloadDataConverter.SerializeToken(json);
                 }
                 else
                 {
