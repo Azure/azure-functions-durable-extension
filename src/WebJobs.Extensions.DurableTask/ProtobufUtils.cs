@@ -27,6 +27,8 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
 {
     internal static class ProtobufUtils
     {
+        internal const string RollbackEntityOperationsOnExceptionsPropertyName = "RollbackEntityOperationsOnExceptions";
+
         public static P.HistoryEvent ToHistoryEventProto(HistoryEvent e)
         {
             var payload = new P.HistoryEvent()
@@ -217,6 +219,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
                             InstanceId = historyStateEvent.State.OrchestrationInstance.InstanceId,
                             Name = historyStateEvent.State.Name,
                             Version = historyStateEvent.State.Version,
+                            ParentInstanceId = historyStateEvent.State.ParentInstance?.OrchestrationInstance?.InstanceId,
                             Input = historyStateEvent.State.Input,
                             Output = historyStateEvent.State.Output,
                             ScheduledStartTimestamp = historyStateEvent.State.ScheduledStartTime == null ? null : Timestamp.FromDateTime(historyStateEvent.State.ScheduledStartTime.Value),
@@ -525,6 +528,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
                     InstanceId = state.OrchestrationInstance.InstanceId,
                     Name = state.Name,
                     Version = state.Version,
+                    ParentInstanceId = state.ParentInstance?.OrchestrationInstance?.InstanceId,
                     Input = state.Input,
                     Output = state.Output,
                     ScheduledStartTimestamp = state.ScheduledStartTime == null ? null : Timestamp.FromDateTime(state.ScheduledStartTime.Value),
@@ -532,6 +536,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
                     LastUpdatedTimestamp = Timestamp.FromDateTime(state.LastUpdatedTime),
                     OrchestrationStatus = (P.OrchestrationStatus)state.OrchestrationStatus,
                     CustomStatus = state.Status,
+                    FailureDetails = request.Query?.FetchInputsAndOutputs == true ? GetFailureDetails(state.FailureDetails) : null,
                 };
 
                 response.OrchestrationState.Add(orchestrationState);
@@ -553,18 +558,50 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
 
             // This ternary condition is necessary because the protobuf spec __insists__ that CreatedTimeFrom may never be null,
             // but nonetheless if you pass null in function code, the value will be null here
-            return new PurgeInstanceFilter(
+            var filter = new PurgeInstanceFilter(
                 request.PurgeInstanceFilter.CreatedTimeFrom == null ? DateTime.MinValue : request.PurgeInstanceFilter.CreatedTimeFrom.ToDateTime(),
                 request.PurgeInstanceFilter.CreatedTimeTo?.ToDateTime(),
                 statusFilter);
+
+            if (request.PurgeInstanceFilter.Timeout != null)
+            {
+                filter.Timeout = ToNonNegativeTimeSpan(request.PurgeInstanceFilter.Timeout);
+            }
+
+            return filter;
+        }
+
+        private static TimeSpan ToNonNegativeTimeSpan(Duration timeout)
+        {
+            const long MaxDurationSeconds = 315576000000L;
+            const int MaxDurationNanos = 999999999;
+
+            if (timeout.Seconds < 0 || timeout.Nanos < 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(timeout), "Timeout must be non-negative.");
+            }
+
+            if (timeout.Seconds > MaxDurationSeconds || timeout.Nanos > MaxDurationNanos)
+            {
+                throw new ArgumentOutOfRangeException(nameof(timeout), "Timeout is outside the valid protobuf Duration range.");
+            }
+
+            return timeout.ToTimeSpan();
         }
 
         internal static P.PurgeInstancesResponse CreatePurgeInstancesResponse(PurgeResult result)
         {
-            return new P.PurgeInstancesResponse
+            var response = new P.PurgeInstancesResponse
             {
                 DeletedInstanceCount = result.DeletedInstanceCount,
             };
+
+            if (result.IsComplete.HasValue)
+            {
+                response.IsComplete = result.IsComplete.Value;
+            }
+
+            return response;
         }
 
         /// <summary>
@@ -572,9 +609,13 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
         /// </summary>
         /// <param name="entityBatchRequest">The operation request to convert.</param>
         /// <param name="configurations">The remote instance configuration options for this batch request.</param>
+        /// <param name="rollbackEntityOperationsOnExceptions">Whether failed entity operations should be rolled back.</param>
         /// <returns>The converted operation request.</returns>
         [return: NotNullIfNotNull("entityBatchRequest")]
-        internal static P.EntityBatchRequest? ToEntityBatchRequest(this EntityBatchRequest? entityBatchRequest, RemoteInstanceConfiguration? configurations)
+        internal static P.EntityBatchRequest? ToEntityBatchRequest(
+            this EntityBatchRequest? entityBatchRequest,
+            RemoteInstanceConfiguration? configurations,
+            bool? rollbackEntityOperationsOnExceptions = null)
         {
             if (entityBatchRequest == null)
             {
@@ -588,6 +629,11 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
             };
 
             batchRequest.Properties.Add(ProtobufUtils.ConvertPocoToProtoMap(configurations));
+            if (rollbackEntityOperationsOnExceptions.HasValue)
+            {
+                batchRequest.Properties[RollbackEntityOperationsOnExceptionsPropertyName] =
+                    Value.ForBool(rollbackEntityOperationsOnExceptions.Value);
+            }
 
             foreach (var operation in entityBatchRequest.Operations ?? Enumerable.Empty<OperationRequest>())
             {
@@ -695,6 +741,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
                         Input = operationAction.StartNewOrchestration.Input,
                         InstanceId = operationAction.StartNewOrchestration.InstanceId,
                         Version = version,
+                        Tags = operationAction.StartNewOrchestration.Tags.Count > 0 ? operationAction.StartNewOrchestration.Tags.ToDictionary() : null,
                         RequestTime = operationAction.StartNewOrchestration.RequestTime?.ToDateTimeOffset(),
                         ScheduledStartTime = operationAction.StartNewOrchestration.ScheduledTime?.ToDateTime(),
                         ParentTraceContext = operationAction.StartNewOrchestration.ParentTraceContext != null ?

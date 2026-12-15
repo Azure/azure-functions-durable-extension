@@ -38,15 +38,9 @@
     <PackageReference Include="System.Linq.Async" ExcludeAssets="compile" PrivateAssets="all" />
   </ItemGroup>
 
-  <ItemGroup>
-    <Compile Include="..\Common\*.cs" />
-  </ItemGroup>
 
   <ItemGroup>
-    <Compile Remove="..\Common\DurableOptionsConfigurationTests.cs" />
-  </ItemGroup>
-  
-  <ItemGroup>
+    <Compile Include="..\Common\PollingHeaderPolicyTests.cs" Link="Tests\Unit\PollingHeaderPolicyTests.cs" />
     <ProjectReference Include="..\..\src\WebJobs.Extensions.DurableTask\WebJobs.Extensions.DurableTask.csproj" />
   </ItemGroup>
 

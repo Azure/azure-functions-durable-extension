@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Azure.Functions.Worker.Http;
 using Microsoft.DurableTask;
@@ -8,18 +10,27 @@ namespace FaultOrchestrators
 {
     public static class FaultyOrchestrators
     {
+        private const string StartFaultEventName = "StartFault";
+
+        private static string GetReplayEvidenceFilePath(string instanceId)
+        {
+            // Hash the full ID to avoid path separators, basename collisions, and filename-length limits.
+            string instanceIdHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(instanceId)));
+            string baseDirectory = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), "..", ".."));
+            return Path.Combine(baseDirectory, $"replayEvidence-{instanceIdHash}");
+        }
+
         [Function(nameof(OOMOrchestrator))]
-        public static Task OOMOrchestrator(
+        public static async Task OOMOrchestrator(
             [OrchestrationTrigger] TaskOrchestrationContext context)
         {
+            // The driver must receive the instance ID before the worker can crash.
+            await context.WaitForExternalEvent<object>(StartFaultEventName);
+
             // this orchestrator is not deterministic, on purpose.
             // we use the non-determinism to force an OOM exception on only the first replay
             
-            // check if a file named "replayEvidence" exists in source code directory, create it if it does not.
-            // From experience, this code runs in `<sourceCodePath>/bin/output/`, so we store the file two directories above.
-            // We do this because the /bin/output/ directory gets overridden during the build process, which happens automatically
-            // when `func host start` is re-invoked.
-            string evidenceFile = Path.Combine(Directory.GetCurrentDirectory(), "..", "..", "replayEvidence");
+            string evidenceFile = GetReplayEvidenceFilePath(context.InstanceId);
             bool isTheFirstReplay = !File.Exists(evidenceFile);
             if (isTheFirstReplay)
             {
@@ -27,29 +38,13 @@ namespace FaultOrchestrators
 
                 // force the process to run out of memory
 #if NET10_0_OR_GREATER
-                // On .NET 10+ / Linux, memory overcommit allows virtual allocations to succeed
-                // without committing physical RAM. Writing to each page forces the OS to back
-                // the allocation with real memory, triggering an actual OOM crash.
-                try
-                {
-                    List<byte[]> data = new List<byte[]>();
-
-                    for (int i = 0; i < 10000000; i++)
-                    {
-                        var arr = new byte[1024 * 1024 * 1024];
-
-                        for (int j = 0; j < arr.Length; j += 4096)
-                        {
-                            arr[j] = 1;
-                        }
-
-                        data.Add(arr);
-                    }
-                }
-                catch (OutOfMemoryException)
-                {
-                    Environment.FailFast("Out of memory!");
-                }
+                // On .NET 10+ / Linux, memory overcommit makes true OOM unreliable:
+                // virtual allocations succeed without committing physical RAM, and
+                // writing every page to force commitment is slow and triggers the
+                // Linux OOM killer (SIGKILL) instead of a .NET OutOfMemoryException.
+                // Since this test validates orchestration recovery from a process crash,
+                // use FailFast to simulate the crash directly.
+                Environment.FailFast("Simulated OOM crash for smoke test");
 #else
                 List<byte[]> data = new List<byte[]>();
 
@@ -66,22 +61,20 @@ namespace FaultOrchestrators
             else {
                 // if it's not the first replay, delete the evidence file and return
                 File.Delete(evidenceFile);
-                return Task.CompletedTask;
+                return;
             }
         }
         
         [Function(nameof(ProcessExitOrchestrator))]
-        public static Task ProcessExitOrchestrator(
+        public static async Task ProcessExitOrchestrator(
             [OrchestrationTrigger] TaskOrchestrationContext context)
         {
+            await context.WaitForExternalEvent<object>(StartFaultEventName);
+
             // this orchestrator is not deterministic, on purpose.
             // we use the non-determinism to force a sudden process exit on only the first replay
             
-            // check if a file named "replayEvidence" exists in source code directory, create it if it does not.
-            // From experience, this code runs in `<sourceCodePath>/bin/output/`, so we store the file two directories above.
-            // We do this because the /bin/output/ directory gets overridden during the build process, which happens automatically
-            // when `func host start` is re-invoked.
-            string evidenceFile = Path.Combine(Directory.GetCurrentDirectory(), "..", "..", "replayEvidence");
+            string evidenceFile = GetReplayEvidenceFilePath(context.InstanceId);
             bool isTheFirstReplay = !File.Exists(evidenceFile);
             if (isTheFirstReplay)
             {
@@ -94,22 +87,20 @@ namespace FaultOrchestrators
             else {
                 // if it's not the first replay, delete the evidence file and return
                 File.Delete(evidenceFile);
-                return Task.CompletedTask;
+                return;
             }
         }
 
         [Function(nameof(TimeoutOrchestrator))]
-        public static Task TimeoutOrchestrator(
+        public static async Task TimeoutOrchestrator(
             [OrchestrationTrigger] TaskOrchestrationContext context)
         {
+            await context.WaitForExternalEvent<object>(StartFaultEventName);
+
             // this orchestrator is not deterministic, on purpose.
             // we use the non-determinism to force a timeout on only the first replay
             
-            // check if a file named "replayEvidence" exists in source code directory, create it if it does not.
-            // From experience, this code runs in `<sourceCodePath>/bin/output/`, so we store the file two directories above.
-            // We do this because the /bin/output/ directory gets overridden during the build process, which happens automatically
-            // when `func host start` is re-invoked.
-            string evidenceFile = Path.Combine(Directory.GetCurrentDirectory(), "..", "..", "replayEvidence");
+            string evidenceFile = GetReplayEvidenceFilePath(context.InstanceId);
             bool isTheFirstReplay = !File.Exists(evidenceFile);
 
             if (isTheFirstReplay)
@@ -128,7 +119,7 @@ namespace FaultOrchestrators
             else {
                 // if it's not the first replay, delete the evidence file and return
                 File.Delete(evidenceFile);
-                return Task.CompletedTask;
+                return;
             }
         }
 

@@ -38,7 +38,9 @@ public static class TaskOrchestrationContextExtensionMethods
         }
         ILogger logger = context.CreateReplaySafeLogger("Microsoft.Azure.Functions.Worker.Extensions.DurableTask.CallHttp");
 
+#pragma warning disable DURABLE2003 // BuiltIn::HttpActivity is a reserved framework activity, not user-defined
         DurableHttpResponse response = await context.CallActivityAsync<DurableHttpResponse>(Constants.HttpTaskActivityReservedName, request);
+#pragma warning restore DURABLE2003
         
         while (response.StatusCode == HttpStatusCode.Accepted && request.AsynchronousPatternEnabled )
         {
@@ -82,7 +84,9 @@ public static class TaskOrchestrationContextExtensionMethods
 
             logger.LogInformation($"Polling HTTP status at location: {locationUrl}");
 
+#pragma warning disable DURABLE2003 // BuiltIn::HttpActivity is a reserved framework activity, not user-defined
             response = await context.CallActivityAsync<DurableHttpResponse>(Constants.HttpTaskActivityReservedName, newHttpRequest);
+#pragma warning restore DURABLE2003
         }
 
         return response;
@@ -195,15 +199,78 @@ public static class TaskOrchestrationContextExtensionMethods
         return null;
     }
 
-    private static DurableHttpRequest CreateLocationPollRequest(DurableHttpRequest durableHttpRequest, string locationUri)
+    internal static DurableHttpRequest CreateLocationPollRequest(DurableHttpRequest durableHttpRequest, string locationUri)
     {
+        // Resolve relative Location URIs against the original request URI. A relative
+        // redirect is inherently same-origin. Using the two-argument Uri constructor
+        // also avoids a UriFormatException that new Uri(string) would throw for
+        // non-absolute URIs.
+        Uri parsedLocationUri = durableHttpRequest.Uri is not null && durableHttpRequest.Uri.IsAbsoluteUri
+            ? new Uri(durableHttpRequest.Uri, locationUri)
+            : new Uri(locationUri);
+
+        bool sameOrigin = IsSameOrigin(
+            durableHttpRequest.Uri!,
+            parsedLocationUri,
+            durableHttpRequest.EnableCrossOriginHeaderFiltering);
+        IDictionary<string, string[]>? pollingHeaders = durableHttpRequest.EnableCrossOriginHeaderFiltering
+            ? durableHttpRequest.CrossOriginPollingHeaders : null;
+
+        IDictionary<string, StringValues>? headersCopy = !sameOrigin && durableHttpRequest.EnableCrossOriginHeaderFiltering
+            ? PollingHeaderPolicy.Select(
+                durableHttpRequest.Headers, pollingHeaders, parsedLocationUri)
+            : durableHttpRequest.Headers is null
+                ? null
+                : new Dictionary<string, StringValues>(durableHttpRequest.Headers, StringComparer.OrdinalIgnoreCase);
+
+        if (headersCopy is not null)
+        {
+            // Do not copy over the x-functions-key header, as in many cases, the
+            // functions key used for the initial request will be a Function-level key
+            // and the status endpoint requires a master key.
+            headersCopy.Remove("x-functions-key");
+            if (!sameOrigin)
+            {
+                headersCopy.Remove("Authorization");
+                headersCopy.Remove("Cookie");
+            }
+        }
+
         DurableHttpRequest newDurableHttpRequest = new DurableHttpRequest(
             method: HttpMethod.Get,
-            uri: new Uri(locationUri),
-            headers: durableHttpRequest.Headers,
+            uri: parsedLocationUri,
+            headers: headersCopy,
             asynchronousPatternEnabled: durableHttpRequest.AsynchronousPatternEnabled);
 
         return newDurableHttpRequest;
+    }
+
+    private static bool IsSameOrigin(Uri original, Uri redirect, bool normalizeIdnHost)
+    {
+        if (original is null || redirect is null)
+        {
+            return false;
+        }
+
+        if (!original.IsAbsoluteUri || !redirect.IsAbsoluteUri)
+        {
+            return false;
+        }
+
+        try
+        {
+            string originalHost = normalizeIdnHost ? original.IdnHost : original.Host;
+            string redirectHost = normalizeIdnHost ? redirect.IdnHost : redirect.Host;
+            return string.Equals(original.Scheme, redirect.Scheme, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(originalHost, redirectHost, StringComparison.OrdinalIgnoreCase)
+                && original.Port == redirect.Port;
+        }
+        catch (UriFormatException)
+        {
+            return string.Equals(original.Scheme, redirect.Scheme, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(original.Host, redirect.Host, StringComparison.OrdinalIgnoreCase)
+                && original.Port == redirect.Port;
+        }
     }
 
 }
