@@ -4,9 +4,12 @@
 
 | Package | Version |
 |---|---|
-| `Microsoft.Azure.WebJobs.Extensions.DurableTask` | `3.18.0` |
-| `Microsoft.Azure.Functions.Worker.Extensions.DurableTask` | `1.21.1` |
-| `Microsoft.Azure.Functions.Worker.Extensions.DurableTask.AzureBlobPayloads` | `1.0.1` |
+| `Microsoft.Azure.WebJobs.Extensions.DurableTask` | `3.20.0` |
+| `Microsoft.Azure.Functions.Worker.Extensions.DurableTask` | `1.23.0` |
+| `Microsoft.Azure.Functions.Worker.Extensions.DurableTask.AzureBlobPayloads` | `1.1.0` |
+| `Microsoft.Azure.WebJobs.Extensions.DurableTask.FunctionsScale` | `1.1.0` |
+
+These minor releases incorporate the dependency updates from #3597. FunctionsScale version metadata is prepared here, but the current official build/publish pipeline does not package or publish FunctionsScale; its release requires a separate approved distribution path.
 
 ## Microsoft.Azure.Functions.Worker.Extensions.DurableTask
 
@@ -27,7 +30,7 @@
 
 ### Dependency Updates
 
-- Updated the required host extension to `3.18.0` in worker `1.21.1`; no new worker API is introduced.
+- Updated the required host extension to `3.20.0` in worker `1.23.0`.
 - Updated `Microsoft.DurableTask.Client.Grpc`, `Microsoft.DurableTask.Worker.Grpc`, and `Microsoft.DurableTask.Abstractions` to 1.28.0, including entity-scheduled orchestration tags, external payload auto-purge support, and the fix for external-event loss after canceled waits in the isolated worker.
 - Updated `Microsoft.DurableTask.LargePayloadPurge.Abstractions` to 1.28.0 to align purge contracts with the SDK client models.
 - Updated `Microsoft.DurableTask.Analyzers` to 1.28.0 and the test source generator reference to the stable `Microsoft.DurableTask.Generators` 1.0.0 release.
@@ -40,7 +43,7 @@
 
 ### Dependency Updates
 
-- Version `1.0.1` requires isolated worker extension `1.21.1` or later (which references host extension `3.18.0`) and `Microsoft.DurableTask.Extensions.AzureBlobPayloads` 1.28.0; purge behavior is unchanged.
+- Version `1.1.0` requires isolated worker extension `1.22.0` or later (which references host extension `3.19.0`) and `Microsoft.DurableTask.Extensions.AzureBlobPayloads` 1.28.0; auto-purge still requires explicit enablement. (#3597)
 
 ## Microsoft.Azure.WebJobs.Extensions.DurableTask
 
@@ -55,6 +58,7 @@
 
 ### Bug Fixes
 
+- Fixed legacy out-of-process orchestration failure handling selecting replay state from a copied exception instead of the worker's appended failure envelope. Invalid or completion-shaped exception payloads now preserve the original failure instead of being replayed.
 - Fixed startup failures in non-production deployment slots when the Durable extension is referenced but no Durable bindings are used. Non-default task hub names are still required when indexing Durable bindings or using Durable clients and workers. (#2352)
 - Preserved orchestration tags when .NET isolated entities schedule new orchestrations, using the released Durable Task SDK 1.28.0 and Core 3.11.2. Empty tags remain absent, and scheduling takes a snapshot of caller tags. (https://github.com/microsoft/durabletask-dotnet/issues/807)
 - Fixed missing `FailureDetails` in .NET isolated `GetAllInstancesAsync` results when `OrchestrationQuery.FetchInputsAndOutputs` is enabled. Query results now preserve available exception types, messages, stack traces, inner failures, and custom properties. (#2047)
@@ -72,10 +76,17 @@
 ### Dependency Updates
 
 - Remove LegacyLocalGrpcListener and the dependency on Grpc.Core (https://github.com/Azure/azure-functions-durable-extension/pull/3236)
+- Require `Microsoft.AspNetCore.WebUtilities` 2.3.14 or later in NuGet consumer graphs for CVE-2026-118750, retaining this dependency during SDK package pruning. The Functions host already supplies a newer, patched version; consumers explicitly selecting an older package may encounter NuGet downgrade diagnostics.
 - Removed the production dependency on `Microsoft.Azure.WebJobs.Logging.ApplicationInsights` to reduce the extension's transitive dependencies while preserving Microsoft Entra authentication for distributed tracing.
 - Updated the Azure Managed SDK and Functions extensions to 1.12.0, including the Functions scale extension and E2E apps.
 - Updated `Grpc.Net.Client` to 2.84.0 to meet the Durable Task SDK 1.28.0 dependency requirement. `Microsoft.Bcl.AsyncInterfaces` remains at 10.0.9 for Azure Managed SDK compatibility.
-- Updated `Microsoft.Azure.DurableTask.AzureStorage` to 2.11.2, `Microsoft.Azure.DurableTask.Core` to 3.11.2, and `Microsoft.Azure.DurableTask.ApplicationInsights` to 0.13.1.
+- Updated `Microsoft.Azure.DurableTask.AzureStorage` to 2.11.3, `Microsoft.Azure.DurableTask.Core` to 3.11.3, and `Microsoft.Azure.DurableTask.ApplicationInsights` to 0.13.2 for backward-compatible `FailureDetails.Properties` deserialization. (Azure/durabletask#1431)
 - Updated Netherite and its Azure Functions extension to 3.1.2, SQL Server and its Azure Functions extensions to 1.8.1, and the test emulator to 2.6.0.
 - Updated package-based host extension consumers to 3.18.0, retaining 2.13.7 for `netstandard2.0` projects.
 - Updated `Microsoft.DurableTask.LargePayloadPurge.Abstractions` to 1.28.0 to align purge contracts with the SDK client models.
+
+## Microsoft.Azure.WebJobs.Extensions.DurableTask.FunctionsScale
+
+### Dependency Updates
+
+- Version `1.1.0` updates `Microsoft.Azure.DurableTask.AzureStorage` to 2.11.2, `Microsoft.DurableTask.AzureManagedBackend` to 1.12.0, `Microsoft.Azure.DurableTask.Netherite` to 3.1.2, and `Microsoft.DurableTask.SqlServer` to 1.8.1. (#3597)
