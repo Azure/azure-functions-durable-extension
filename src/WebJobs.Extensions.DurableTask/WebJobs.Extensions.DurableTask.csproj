@@ -83,11 +83,9 @@
     <PackageReference Include="System.Text.Json" VersionOverride="8.0.6" />
   </ItemGroup>
 
-  <!-- Preserve patched minimums for package consumers; the Functions host still supplies its own assemblies. -->
-  <Target Name="PreserveAspNetCoreDependencies" AfterTargets="AddPrunePackageReferences">
+  <!-- Preserve the patched minimum for package consumers; the Functions host still supplies its own assembly. -->
+  <Target Name="PreserveWebUtilitiesDependency" AfterTargets="AddPrunePackageReferences">
     <ItemGroup>
-      <PrunePackageReference Remove="Microsoft.AspNetCore.Mvc.Core" />
-      <PrunePackageReference Remove="Microsoft.AspNetCore.Mvc.Formatters.Json" />
       <PrunePackageReference Remove="Microsoft.AspNetCore.WebUtilities" />
     </ItemGroup>
   </Target>
