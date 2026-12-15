@@ -9,6 +9,9 @@
     in Directory.Build.targets.
   -->
   <ItemGroup Condition="'$(MSBuildProjectFile)' == 'WorkerExtensions.csproj'">
+    <!-- WebApiCompatShim 2.3.15 only requires 2.3.14, and the packed extension prunes these references. -->
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Core" Version="2.3.15" />
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Formatters.Json" Version="2.3.15" />
     <PackageReference Include="System.Drawing.Common" Version="6.0.0" />
   </ItemGroup>
 </Project>
