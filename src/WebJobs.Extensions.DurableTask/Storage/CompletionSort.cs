@@ -5,6 +5,8 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Numerics;
 using System.Text.Json;
 using System.Threading;
 using DurableTask.Core;
@@ -15,14 +17,23 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Storage
     // than holding the hub in memory. No bookmark depends on the temporary files.
     internal sealed class CompletionSort : IDisposable
     {
-        private const int RunSize = 8192;
         private readonly List<Entry> buffer = new List<Entry>();
         private readonly List<StreamReader> runs = new List<StreamReader>();
         private readonly CancellationToken cancellation;
+        private readonly int runSize;
+        private readonly Func<Stream> createRun;
 
         internal CompletionSort(CancellationToken cancellation)
+            : this(cancellation, 8192, CreateScratchFile)
         {
+        }
+
+        internal CompletionSort(CancellationToken cancellation, int runSize, Func<Stream> createRun)
+        {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(runSize);
             this.cancellation = cancellation;
+            this.runSize = runSize;
+            this.createRun = createRun;
         }
 
         internal bool HasRuns => this.runs.Count > 0;
@@ -46,7 +57,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Storage
         internal void Add(Entry entry)
         {
             this.buffer.Add(entry);
-            if (this.buffer.Count == RunSize)
+            if (this.buffer.Count == this.runSize)
             {
                 this.Spill();
             }
@@ -74,23 +85,25 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Storage
             this.WriteRun(this.buffer);
             this.buffer.Clear();
 
-            // Bound the number of open runs even on a very large hub.
             if (this.runs.Count == 32)
             {
-                StreamReader[] inputs = this.runs.ToArray();
+                // Group by powers of four. Run lengths are in [4, 2^63) bytes, so at
+                // least two of 32 runs share a tier. Merging the most populated tier
+                // grows each input by at least 25% instead of rewriting the whole prefix.
+                var inputs = this.runs.GroupBy(run => BitOperations.Log2((ulong)run.BaseStream.Length) / 2)
+                    .OrderByDescending(tier => tier.Count()).First();
                 this.WriteRun(this.Merge(inputs));
                 foreach (StreamReader input in inputs)
                 {
                     input.Dispose();
+                    this.runs.Remove(input);
                 }
-
-                this.runs.RemoveRange(0, inputs.Length);
             }
         }
 
         private void WriteRun(IEnumerable<Entry> entries)
         {
-            FileStream file = CreateScratchFile();
+            Stream file = this.createRun();
             this.runs.Add(new StreamReader(file));
             foreach (Entry entry in entries)
             {

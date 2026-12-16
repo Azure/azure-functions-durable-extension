@@ -7,11 +7,15 @@ using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Web;
 using Azure.Core.Pipeline;
+using Azure.Data.Tables;
 using Azure.Storage.Blobs;
 using Azure.Storage.Blobs.Specialized;
+using Azure.Storage.Queues;
 using DurableTask.AzureStorage;
 using DurableTask.Core;
 using Google.Protobuf.WellKnownTypes;
@@ -60,16 +64,70 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
             factory.Setup(f => f.GetDurabilityProvider()).Returns(new DurabilityProvider("Default", service, client, "DefaultConnection"));
             factory.Setup(f => f.GetDurabilityProvider(It.Is<DurableClientAttribute>(
                 a => a.TaskHub == "OtherHub" && a.ConnectionName == "OtherConnection"))).Returns(this.provider.Object);
-            this.extension = new DurableTaskExtension(
-                new OptionsWrapper<DurableTaskOptions>(new DurableTaskOptions { HubName = "DefaultHub" }),
-                NullLoggerFactory.Instance,
-                TestHelpers.GetTestNameResolver(),
-                new[] { factory.Object },
-                new TestHostShutdownNotificationService(),
-                platformInformationService: TestHelpers.GetMockPlatformInformationService(language: WorkerRuntimeType.DotNet));
+            this.extension = CreateExtension(new DurableTaskOptions { HubName = "DefaultHub" }, factory.Object);
             this.server = new TaskHubGrpcServer(this.extension);
             this.context.Protected().SetupGet<Metadata>("RequestHeadersCore").Returns(
                 new Metadata { { "Durable-TaskHub", "OtherHub" }, { "Durable-ConnectionName", "OtherConnection" } });
+        }
+
+        [Theory]
+        [Trait("Category", PlatformSpecificHelpers.TestCategory)]
+        [InlineData(false, false, "storage.example")]
+        [InlineData(true, false, "otherconnection.example")]
+        [InlineData(false, true, "tracking.example")]
+        [InlineData(true, true, "tracking.example")]
+        public async Task FactoryRoutesIndexAndTerminalQueryToTheSameStore(bool external, bool tracking, string account)
+        {
+            var storage = new HubStorage { InnerHandler = new IndexStorage() };
+            using var http = new HttpClient(storage);
+            var transport = new HttpClientTransport(http);
+            static string Connection(string name) => $"UseDevelopmentStorage=true;DevelopmentStorageProxyUri=https://{name}.example";
+            var clients = new Mock<IStorageServiceClientProviderFactory>();
+            clients.Setup(c => c.GetBlobClientProvider(It.IsAny<string>())).Returns((string name) =>
+                StorageServiceClientProvider.ForBlob(Connection(name), new BlobClientOptions { Transport = transport }));
+            clients.Setup(c => c.GetQueueClientProvider(It.IsAny<string>())).Returns((string name) =>
+                StorageServiceClientProvider.ForQueue(Connection(name), new QueueClientOptions { Transport = transport }));
+            clients.Setup(c => c.GetTableClientProvider(It.IsAny<string>())).Returns((string name) =>
+                StorageServiceClientProvider.ForTable(Connection(name), new TableClientOptions { Transport = transport }));
+            var options = new DurableTaskOptions { HubName = "DefaultHub" };
+            if (tracking)
+            {
+                options.StorageProvider["trackingStoreConnectionName"] = "Tracking";
+                options.StorageProvider["trackingStoreNamePrefix"] = "Shared";
+            }
+
+            var factory = new AzureStorageDurabilityProviderFactory(
+                new OptionsWrapper<DurableTaskOptions>(options),
+                clients.Object,
+                TestHelpers.GetTestNameResolver(),
+                NullLoggerFactory.Instance,
+                TestHelpers.GetMockPlatformInformationService());
+            using var extension = CreateExtension(options, factory);
+            if (!external)
+            {
+                this.context.Protected().SetupGet<Metadata>("RequestHeadersCore").Returns(new Metadata());
+            }
+
+            var request = new P.ListInstanceIdsRequest { RuntimeStatus = { P.OrchestrationStatus.Failed } };
+            var page = await new TaskHubGrpcServer(extension).ListInstanceIds(request, this.context.Object);
+
+            Assert.Equal(new[] { "result" }, page.InstanceIds);
+            string hub = external ? "OtherHub" : "DefaultHub";
+            string prefix = tracking ? "Shared" : hub;
+            Assert.Equal(account, storage.Index.Host);
+            Assert.EndsWith($"/{hub.ToLowerInvariant()}-applease/list-instance-ids/v1/{prefix}", storage.Index.AbsolutePath);
+            Assert.Equal(account, storage.Table.Host);
+            Assert.EndsWith($"/{prefix}Instances()", storage.Table.AbsolutePath);
+            var parameters = HttpUtility.ParseQueryString(storage.Table.Query);
+            Assert.Equal(
+                "(RuntimeStatus eq 'Completed' or RuntimeStatus eq 'Failed' or RuntimeStatus eq 'Canceled' or RuntimeStatus eq 'Terminated')" +
+                (tracking ? $" and (TaskHubName eq '{hub}')" : string.Empty) +
+                " and (PartitionKey lt '@' or PartitionKey ge 'A')",
+                parameters["$filter"]);
+            string[] columns = parameters["$select"].Split(',');
+            Assert.Contains("CompletedTime", columns);
+            Assert.DoesNotContain("Input", columns);
+            Assert.DoesNotContain("Output", columns);
         }
 
         [Fact]
@@ -491,6 +549,15 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
             this.extension.Dispose();
         }
 
+        private static DurableTaskExtension CreateExtension(DurableTaskOptions options, IDurabilityProviderFactory factory) =>
+            new DurableTaskExtension(
+                new OptionsWrapper<DurableTaskOptions>(options),
+                NullLoggerFactory.Instance,
+                TestHelpers.GetTestNameResolver(),
+                new[] { factory },
+                new TestHostShutdownNotificationService(),
+                platformInformationService: TestHelpers.GetMockPlatformInformationService(language: WorkerRuntimeType.DotNet));
+
         private static OrchestrationState State(string id, DateTime completed, OrchestrationStatus status = OrchestrationStatus.Completed) =>
             new OrchestrationState
             {
@@ -527,6 +594,37 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
         }
 
         private Task<P.ListInstanceIdsResponse> ListAsync(P.ListInstanceIdsRequest request) => this.server.ListInstanceIds(request, this.context.Object);
+
+        private sealed class HubStorage : DelegatingHandler
+        {
+            public Uri Index { get; private set; }
+
+            public Uri Table { get; private set; }
+
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            {
+                if (request.RequestUri.AbsolutePath.Contains("/list-instance-ids/"))
+                {
+                    this.Index = request.RequestUri;
+                    return base.SendAsync(request, cancellationToken);
+                }
+
+                if (request.Method == HttpMethod.Get)
+                {
+                    this.Table = request.RequestUri;
+                    const string Response = "{\"value\":[{\"PartitionKey\":\"result\",\"RowKey\":\"\",\"RuntimeStatus\":\"Failed\"," +
+                        "\"CompletedTime@odata.type\":\"Edm.DateTime\",\"CompletedTime\":\"2024-01-01T00:00:00Z\"}]}";
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent(Response, Encoding.UTF8, "application/json"),
+                    });
+                }
+
+                // DTFx initializes the hub's queues, tables and lease container before querying.
+                Assert.True(request.Method == HttpMethod.Post || request.Method == HttpMethod.Put);
+                return Task.FromResult(new HttpResponseMessage(request.Method == HttpMethod.Post ? HttpStatusCode.NoContent : HttpStatusCode.Created));
+            }
+        }
 
         // Exercise the real SDK's conditional requests and range buffering without
         // sockets, timers, credentials or a shared emulator.
