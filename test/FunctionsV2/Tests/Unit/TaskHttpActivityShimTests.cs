@@ -129,10 +129,11 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
 
         [Theory]
         [Trait("Category", PlatformSpecificHelpers.TestCategory)]
+        [InlineData(HttpStatusCode.OK, false)]
         [InlineData(HttpStatusCode.BadRequest, false)]
         [InlineData(HttpStatusCode.InternalServerError, false)]
         [InlineData(HttpStatusCode.Found, true)]
-        public async Task RetryPolicyRejectsRetryableResponses(HttpStatusCode statusCode, bool explicitlyListStatusCode)
+        public async Task ActivityDisposesResponseAfterSuccessOrRetryFailure(HttpStatusCode statusCode, bool explicitlyListStatusCode)
         {
             var retryOptions = new HttpRetryOptions(TimeSpan.FromSeconds(1), 2);
             if (explicitlyListStatusCode)
@@ -141,13 +142,26 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
             }
 
             var request = new DurableHttpRequest(HttpMethod.Get, new Uri("http://localhost/request"), httpRetryOptions: retryOptions);
-            using var handler = new CallbackHandler((_, _) => Task.FromResult(new HttpResponseMessage(statusCode)));
+            using var response = new HttpResponseMessage(statusCode) { Content = new StringContent("response body") };
+            HttpContent content = response.Content;
+            using var handler = new CallbackHandler((_, _) => Task.FromResult(response));
             using HttpClient client = CreateClient(handler);
 
-            TaskFailureException failure = await Assert.ThrowsAsync<TaskFailureException>(
-                () => RunActivityAsync(client, null, request: request));
+            if (statusCode == HttpStatusCode.OK)
+            {
+                string result = await RunActivityAsync(client, null, request: request);
+                var durableResponse = JsonConvert.DeserializeObject<DurableHttpResponse>(result);
+                Assert.Equal(statusCode, durableResponse.StatusCode);
+                Assert.Equal("response body", durableResponse.Content);
+            }
+            else
+            {
+                TaskFailureException failure = await Assert.ThrowsAsync<TaskFailureException>(
+                    () => RunActivityAsync(client, null, request: request));
+                Assert.IsType<HttpRequestException>(failure.InnerException);
+            }
 
-            Assert.IsType<HttpRequestException>(failure.InnerException);
+            await Assert.ThrowsAsync<ObjectDisposedException>(() => content.ReadAsStringAsync());
         }
 
         [Theory]
