@@ -333,22 +333,68 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
 
         [Fact]
         [Trait("Category", PlatformSpecificHelpers.TestCategory)]
-        public async Task IdleFilterDoesNotRereadAnOlderBatchOrMissANewMatch()
+        public async Task IdleFiltersSkipAnOlderBatchWithoutRereadingTheIndex()
         {
-            var request = new P.ListInstanceIdsRequest { CompletedTimeFrom = Completion.ToTimestamp() };
-            this.SetPage(null, null, State("seen", Completion));
-            request.LastInstanceKey = (await this.ListAsync(request)).LastInstanceKey;
-            this.SetPage(null, "older", State("seen", Completion));
+            var seen = State("seen", Completion.AddSeconds(2));
+            this.SetPage(null, null, seen);
+            var readers = Enumerable.Range(0, 10).Select(i => new P.ListInstanceIdsRequest
+            {
+                CompletedTimeFrom = Completion.AddTicks(i).ToTimestamp(),
+                RuntimeStatus = { P.OrchestrationStatus.Completed },
+            }).ToArray();
+            foreach (var reader in readers)
+            {
+                reader.LastInstanceKey = (await this.ListAsync(reader)).LastInstanceKey;
+            }
+
+            this.SetPage(null, "older", seen, State("other", Completion.AddSeconds(3), OrchestrationStatus.Failed));
             this.SetPage("older", null, Enumerable.Range(0, 1000).Select(i => State($"old{i}", Completion.AddTicks(-1))).ToArray());
             await this.ListAsync(new P.ListInstanceIdsRequest());
 
-            Assert.Empty((await this.ListAsync(request)).InstanceIds);
             long bytes = this.storage.BytesRead;
-            Assert.Empty((await this.ListAsync(request)).InstanceIds);
-            Assert.Equal(bytes, this.storage.BytesRead);
+            int writes = this.storage.MetadataWrites;
+            for (int round = 0; round < 2; round++)
+            {
+                foreach (var reader in readers)
+                {
+                    Assert.Empty((await this.ListAsync(reader)).InstanceIds);
+                }
+            }
 
-            this.SetPage(null, "older", State("new", Completion), State("seen", Completion));
-            Assert.Equal(new[] { "new" }, (await this.ListAsync(request)).InstanceIds);
+            Assert.Equal(bytes, this.storage.BytesRead);
+            Assert.Equal(writes, this.storage.MetadataWrites);
+
+            this.SetPage(null, "older", seen, State("new", Completion.AddSeconds(1)));
+            foreach (var reader in readers)
+            {
+                P.ListInstanceIdsResponse next = await this.ListAsync(reader);
+                Assert.Equal(new[] { "new" }, next.InstanceIds);
+                Assert.Equal(next, await this.ListAsync(reader));
+                reader.LastInstanceKey = next.LastInstanceKey;
+                Assert.Empty((await this.ListAsync(reader)).InstanceIds);
+            }
+        }
+
+        [Fact]
+        [Trait("Category", PlatformSpecificHelpers.TestCategory)]
+        public async Task ManySuccessivelyEarlierBatchesCannotHideAMatchFromAnOldBookmark()
+        {
+            var rows = new List<OrchestrationState> { State("seen", Completion.AddSeconds(20)) };
+            this.SetPage(null, null, rows.ToArray());
+            var reader = new P.ListInstanceIdsRequest { CompletedTimeFrom = Completion.AddSeconds(19).ToTimestamp() };
+            reader.LastInstanceKey = (await this.ListAsync(reader)).LastInstanceKey;
+
+            for (int i = 19; i > 0; i--)
+            {
+                rows.Add(State($"late{i}", Completion.AddSeconds(i)));
+                this.SetPage(null, null, rows.ToArray());
+                await this.ListAsync(new P.ListInstanceIdsRequest());
+            }
+
+            P.ListInstanceIdsResponse next = await this.ListAsync(reader);
+            Assert.Equal(new[] { "late19" }, next.InstanceIds);
+            reader.LastInstanceKey = next.LastInstanceKey;
+            Assert.Empty((await this.ListAsync(reader)).InstanceIds);
         }
 
         [Fact]

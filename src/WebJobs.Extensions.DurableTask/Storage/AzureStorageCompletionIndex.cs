@@ -31,7 +31,6 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Storage
     {
         private const int PollPages = 4;
         private const int ReadBufferSize = 16 * 1024;
-        private const int MaxExhaustedBookmarks = 8;
         private readonly BlockBlobClient blob;
         private readonly Func<string?, CancellationToken, Task<DurableStatusQueryResult>> readPage;
 
@@ -89,13 +88,10 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Storage
                     throw new RpcException(new Status(StatusCode.FailedPrecondition, "The bookmark does not belong to the current completion index."));
                 }
 
-                cursor = index.State.Exhausted.Any(signature => signature.SequenceEqual(bookmark.Signature))
-                    ? Cursor.CaughtUp(index.State.Version)
-                    : bookmark.Position;
+                cursor = bookmark.Position;
             }
 
             bool refreshed = bookmark == null;
-            bool readToEnd = false;
             while (true)
             {
                 if (cursor.Snapshot != 0 || cursor.After != null || index.State.MayMatch(query, cursor.Version))
@@ -106,7 +102,6 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Storage
                         return (ids, Bookmark.Encode(query, next, index.State));
                     }
 
-                    readToEnd = true;
                     cursor = next;
                     continue;
                 }
@@ -118,8 +113,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Storage
 
                 // A bounded exporter stops on its first empty page. Only a continuous
                 // poller can finish an incremental sweep over several requests.
-                index = await this.RefreshAsync(
-                    index, fullScan: query.IsBounded, cancellation, readToEnd && !query.IsBounded ? bookmark : null);
+                index = await this.RefreshAsync(index, fullScan: query.IsBounded, cancellation);
                 refreshed = true;
             }
         }
@@ -153,8 +147,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Storage
             }
         }
 
-        private async Task<Snapshot> RefreshAsync(
-            Snapshot? previous, bool fullScan, CancellationToken cancellation, Bookmark? exhausted = null)
+        private async Task<Snapshot> RefreshAsync(Snapshot? previous, bool fullScan, CancellationToken cancellation)
         {
             string? start = fullScan ? null : previous?.State.Continuation;
             string? continuation = start;
@@ -199,22 +192,10 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Storage
             }
             while (!string.IsNullOrEmpty(continuation) && (fullScan || pages < PollPages));
 
-            if (previous != null && (!string.IsNullOrEmpty(continuation) || digest.SequenceEqual(previous.State.Digest)))
+            if (previous != null && (continuation != null || digest.SequenceEqual(previous.State.Digest)))
             {
-                if (!string.IsNullOrEmpty(continuation) || previous.State.Continuation != null || exhausted != null)
+                if (continuation != null || previous.State.Continuation != null)
                 {
-                    if (exhausted != null)
-                    {
-                        // LastBatch and Latest can come from different rows. Remember a
-                        // few proven misses for this version only, not a history per reader.
-                        if (previous.State.Exhausted.Count == MaxExhaustedBookmarks)
-                        {
-                            previous.State.Exhausted.RemoveAt(0);
-                        }
-
-                        previous.State.Exhausted.Add(exhausted.Signature);
-                    }
-
                     previous.State.Continuation = continuation;
                     previous.State.PartialDigest = continuation == null ? Array.Empty<byte>() : digest;
                     var updated = await this.blob.SetMetadataAsync(
@@ -404,6 +385,13 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Storage
             }
         }
 
+        private readonly struct BatchBound
+        {
+            public long Batch { get; init; }
+
+            public long Ticks { get; init; }
+        }
+
         private sealed class IndexState
         {
             public IndexState(byte[] key, long version, byte[] digest)
@@ -423,8 +411,6 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Storage
 
             public Dictionary<OrchestrationStatus, StatusSummary> Statuses { get; set; } = new Dictionary<OrchestrationStatus, StatusSummary>();
 
-            public List<byte[]> Exhausted { get; set; } = new List<byte[]>();
-
             public string? Continuation { get; set; }
 
             public byte[] PartialDigest { get; set; } = Array.Empty<byte>();
@@ -433,10 +419,9 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Storage
                 this.Version > 0 && this.Key?.Length == 32 && this.Digest?.Length == (length == 0 ? 0 : 32) &&
                 this.PartialDigest?.Length is 0 or 32 &&
                 this.TailStart >= 0 && this.TailStart <= length && (this.TailStart == 0) == (length == 0) &&
-                this.Exhausted?.Count <= MaxExhaustedBookmarks && this.Exhausted.All(signature => signature?.Length == 32) &&
                 this.Statuses != null && this.Statuses.Any() == (length > 0) &&
                 this.Statuses.All(pair => ListInstanceIdsQuery.TerminalStatuses.Contains(pair.Key) &&
-                    pair.Value?.LastBatch > 0 && pair.Value.LastBatch <= this.Version && pair.Value.Latest > 0);
+                    pair.Value?.IsValid(this.Version) == true);
 
             public void Observe(Entry entry)
             {
@@ -445,12 +430,11 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Storage
                     summary = this.Statuses[entry.Status] = new StatusSummary();
                 }
 
-                summary.LastBatch = Math.Max(summary.LastBatch, entry.Batch);
-                summary.Latest = Math.Max(summary.Latest, entry.Ticks);
+                summary.Observe(entry);
             }
 
             public bool MayMatch(ListInstanceIdsQuery query, long since) => this.Statuses.Any(pair =>
-                pair.Value.LastBatch > since && (query.StatusMask & (1 << (int)pair.Key)) != 0 && pair.Value.Latest >= query.From);
+                (query.StatusMask & (1 << (int)pair.Key)) != 0 && pair.Value.MayMatch(since, query.From));
 
             public IDictionary<string, string> Metadata() => new Dictionary<string, string>
             {
@@ -460,9 +444,53 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Storage
 
         private sealed class StatusSummary
         {
+            // Keep room for the Table continuation in the blob's 8 KiB of metadata.
+            private const int MaxBounds = 8;
+
             public long LastBatch { get; set; }
 
             public long Latest { get; set; }
+
+            public List<BatchBound> Bounds { get; set; } = new List<BatchBound>();
+
+            public bool IsValid(long version) =>
+                this.LastBatch > 0 && this.LastBatch <= version && this.Latest > 0 && this.Bounds?.Count <= MaxBounds &&
+                (this.Bounds.Count == 0 || (this.Bounds[0].Batch == this.LastBatch && this.Bounds[^1].Ticks == this.Latest &&
+                    this.Bounds.All(b => b.Batch > 0 && b.Batch <= this.LastBatch && b.Ticks > 0 && b.Ticks <= this.Latest)));
+
+            // Older indexes have only the two independent maxima. Treat those
+            // as a conservative bound until the next publication supplies pairs.
+            public bool MayMatch(long since, long from) =>
+                this.LastBatch > since && this.Latest >= from &&
+                (this.Bounds.Count == 0 || this.Bounds.Any(b => b.Batch > since && b.Ticks >= from));
+
+            public void Observe(Entry entry)
+            {
+                this.LastBatch = Math.Max(this.LastBatch, entry.Batch);
+                this.Latest = entry.Ticks;
+
+                // Entries arrive in completion order. A later completion from an equal
+                // or newer batch satisfies every lower bound the earlier entry could.
+                while (this.Bounds.Count > 0 && this.Bounds[^1].Batch <= entry.Batch)
+                {
+                    this.Bounds.RemoveAt(this.Bounds.Count - 1);
+                }
+
+                if (this.Bounds.Count > 0 && this.Bounds[^1].Ticks == entry.Ticks)
+                {
+                    return;
+                }
+
+                if (this.Bounds.Count == MaxBounds)
+                {
+                    // Keep the newest batch and the latest completion exact. Combining
+                    // two interior upper bounds can add reads but cannot hide a match.
+                    this.Bounds[^2] = new BatchBound { Batch = this.Bounds[^2].Batch, Ticks = this.Bounds[^1].Ticks };
+                    this.Bounds.RemoveAt(this.Bounds.Count - 1);
+                }
+
+                this.Bounds.Add(new BatchBound { Batch = entry.Batch, Ticks = entry.Ticks });
+            }
         }
 
         private sealed class Snapshot
