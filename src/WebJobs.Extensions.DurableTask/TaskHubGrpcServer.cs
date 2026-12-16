@@ -397,6 +397,20 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
             return ProtobufUtils.CreateQueryInstancesResponse(result, request);
         }
 
+        public override async Task<P.ListInstanceIdsResponse> ListInstanceIds(P.ListInstanceIdsRequest request, ServerCallContext context)
+        {
+            this.LogClientOperationReceived(context, "ListInstanceIds", string.Empty);
+            try
+            {
+                return await ListInstanceIdsQuery.ExecuteAsync(
+                    this.GetDurabilityProvider(context), request, DateTime.UtcNow, context.CancellationToken);
+            }
+            catch (Exception ex) when (ex is NotImplementedException or NotSupportedException)
+            {
+                throw new RpcException(new Status(StatusCode.Unimplemented, ex.Message));
+            }
+        }
+
         public async override Task<P.PurgeInstancesResponse> PurgeInstances(P.PurgeInstancesRequest request, ServerCallContext context)
         {
             var purgeClient = (IOrchestrationServicePurgeClient)this.GetDurabilityProvider(context);

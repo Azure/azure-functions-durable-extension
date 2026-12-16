@@ -364,6 +364,14 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
             throw this.GetNotImplementedException(nameof(this.GetOrchestrationStateWithPagination));
         }
 
+        // A general query client does not guarantee that it returns the actual completion
+        // time or that its continuation can enumerate a growing set of terminal instances.
+        internal virtual Task<OrchestrationQueryResult> GetInstanceCompletionPageAsync(
+            IEnumerable<OrchestrationStatus> runtimeStatus, string continuationToken, CancellationToken cancellationToken)
+        {
+            throw this.GetNotImplementedException("ListInstanceIds");
+        }
+
         /// <summary>
         /// Purges history that meet the required parameters.
         /// </summary>

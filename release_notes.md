@@ -24,6 +24,8 @@
 
 ### New Features
 
+- Implemented `ListInstanceIds` on the host gRPC endpoint for Azure Storage. History exporters can page terminal orchestrations by completion time, using the instance ID to break ties. (#3477)
+
 ### Bug Fixes
 
 ### Breaking Changes

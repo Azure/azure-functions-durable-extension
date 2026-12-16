@@ -10,6 +10,7 @@ using DurableTask.AzureStorage;
 using DurableTask.AzureStorage.Tracking;
 using DurableTask.Core;
 using DurableTask.Core.Entities;
+using DurableTask.Core.Query;
 using Microsoft.Azure.WebJobs.Extensions.DurableTask.Storage;
 using Microsoft.Azure.WebJobs.Host.Scale;
 using Microsoft.Extensions.Logging;
@@ -175,6 +176,23 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
         {
             var statusContext = await this.serviceClient.GetOrchestrationStateAsync(ConvertWebjobsDurableConditionToAzureStorageCondition(condition), condition.PageSize, condition.ContinuationToken, cancellationToken);
             return this.ConvertFrom(statusContext);
+        }
+
+        internal override async Task<OrchestrationQueryResult> GetInstanceCompletionPageAsync(
+            IEnumerable<OrchestrationStatus> runtimeStatus, string continuationToken, CancellationToken cancellationToken)
+        {
+            // The general DTFx query adapter only disables inputs. Disable outputs too so
+            // enumerating IDs never downloads large payloads from blob storage.
+            var condition = new OrchestrationInstanceStatusQueryCondition
+            {
+                RuntimeStatus = runtimeStatus,
+                ExcludeEntities = true,
+                FetchInput = false,
+                FetchOutput = false,
+            };
+            DurableStatusQueryResult page = await this.serviceClient.GetOrchestrationStateAsync(
+                condition, 1000, continuationToken, cancellationToken);
+            return new OrchestrationQueryResult(page.OrchestrationState.ToArray(), page.ContinuationToken);
         }
 
         public override bool ValidateDelayTime(TimeSpan timespan, out string errorMessage)
