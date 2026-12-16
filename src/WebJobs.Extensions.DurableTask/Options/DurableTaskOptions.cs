@@ -348,7 +348,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
             // This won't be exactly the same as what is declared in host.json because any unspecified values
             // will have been initialized with their defaults. We need the Functions runtime to handle tracing
             // of the actual host.json values: https://github.com/Azure/azure-functions-host/issues/5422.
-            traceHelper.TraceConfiguration(this.HubName, configurationJson.ToString(Formatting.None));
+            traceHelper.TraceConfiguration(this.HubName, MessagePayloadDataConverter.SerializeToken(configurationJson));
         }
 
         internal void Validate(INameResolver environmentVariableResolver)
@@ -451,7 +451,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
                 { nameof(this.AppLeaseOptions), this.AppLeaseOptions != null ? JObject.FromObject(this.AppLeaseOptions) : null },
             };
 
-            return options.ToString(Formatting.Indented);
+            return MessagePayloadDataConverter.SerializeToken(options, Formatting.Indented);
         }
     }
 }

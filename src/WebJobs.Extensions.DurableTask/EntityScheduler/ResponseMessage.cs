@@ -23,7 +23,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
             this.ExceptionType = null;
             if (result is JToken jtoken)
             {
-                this.Result = jtoken.ToString(Formatting.None);
+                this.Result = MessagePayloadDataConverter.SerializeToken(jtoken);
             }
             else
             {

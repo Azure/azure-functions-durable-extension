@@ -16,7 +16,6 @@ using DurableTask.Core;
 using DurableTask.Core.Exceptions;
 using Microsoft.Azure.WebJobs.Extensions.DurableTask.Correlation;
 using Microsoft.Extensions.Primitives;
-using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using DTCore = DurableTask.Core;
 
@@ -218,7 +217,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
                 JToken json = output as JToken;
                 if (json != null)
                 {
-                    this.serializedOutput = json.ToString(Formatting.None);
+                    this.serializedOutput = MessagePayloadDataConverter.SerializeToken(json);
                 }
                 else
                 {
