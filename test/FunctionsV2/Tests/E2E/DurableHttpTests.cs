@@ -259,8 +259,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
         [MemberData(nameof(TestDataGenerator.GetFullFeaturedStorageProviderOptions), MemberType = typeof(TestDataGenerator))]
         public async Task DurableHttpAsync_SynchronousAPI_Returns200(string storageProvider)
         {
-            HttpResponseMessage testHttpResponseMessage = CreateTestHttpResponseMessage(HttpStatusCode.OK);
-            HttpMessageHandler httpMessageHandler = MockSynchronousHttpMessageHandler(testHttpResponseMessage);
+            HttpMessageHandler httpMessageHandler = MockSynchronousHttpMessageHandler(() => CreateTestHttpResponseMessage(HttpStatusCode.OK));
 
             using (ITestHost host = TestHelpers.GetJobHost(
                 this.loggerProvider,
@@ -336,8 +335,9 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
         [MemberData(nameof(TestDataGenerator.GetFullFeaturedStorageProviderOptions), MemberType = typeof(TestDataGenerator))]
         public async Task DurableHttpAsync_Synchronous_TimeoutNotReached(string storageProvider)
         {
-            HttpResponseMessage testHttpResponseMessage = CreateTestHttpResponseMessage(HttpStatusCode.OK);
-            HttpMessageHandler httpMessageHandler = MockSynchronousHttpMessageHandlerWithTimeout(testHttpResponseMessage, TimeSpan.FromMilliseconds(2000));
+            HttpMessageHandler httpMessageHandler = MockSynchronousHttpMessageHandlerWithTimeout(
+                () => CreateTestHttpResponseMessage(HttpStatusCode.OK),
+                TimeSpan.FromMilliseconds(2000));
 
             using (ITestHost host = TestHelpers.GetJobHost(
                 this.loggerProvider,
@@ -730,8 +730,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
         [MemberData(nameof(TestDataGenerator.GetFullFeaturedStorageProviderOptions), MemberType = typeof(TestDataGenerator))]
         public async Task DurableHttpAsync_AsynchronousPatternDisabled(string storageProvider)
         {
-            HttpResponseMessage testHttpResponseMessage = CreateTestHttpResponseMessage(HttpStatusCode.Accepted);
-            HttpMessageHandler httpMessageHandler = MockSynchronousHttpMessageHandler(testHttpResponseMessage);
+            HttpMessageHandler httpMessageHandler = MockSynchronousHttpMessageHandler(() => CreateTestHttpResponseMessage(HttpStatusCode.Accepted));
 
             using (ITestHost host = TestHelpers.GetJobHost(
                 this.loggerProvider,
@@ -771,8 +770,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
         [MemberData(nameof(TestDataGenerator.GetFullFeaturedStorageProviderOptions), MemberType = typeof(TestDataGenerator))]
         public async Task DurableHttpAsync_SynchronousAPI_ReturnsNotFound(string storageProvider)
         {
-            HttpResponseMessage testHttpResponseMessage = CreateTestHttpResponseMessage(HttpStatusCode.NotFound);
-            HttpMessageHandler httpMessageHandler = MockSynchronousHttpMessageHandler(testHttpResponseMessage);
+            HttpMessageHandler httpMessageHandler = MockSynchronousHttpMessageHandler(() => CreateTestHttpResponseMessage(HttpStatusCode.NotFound));
 
             using (ITestHost host = TestHelpers.GetJobHost(
                 this.loggerProvider,
@@ -818,12 +816,8 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
             Dictionary<string, StringValues> testHeaders = new Dictionary<string, StringValues>();
             testHeaders.Add("Host", stringValues);
 
-            HttpResponseMessage testHttpResponseMessage = CreateTestHttpResponseMessageMultHeaders(
-                                                                                        statusCode: HttpStatusCode.OK,
-                                                                                        headers: testHeaders,
-                                                                                        content: "test content");
-
-            HttpMessageHandler httpMessageHandler = MockSynchronousHttpMessageHandler(testHttpResponseMessage);
+            HttpMessageHandler httpMessageHandler = MockSynchronousHttpMessageHandler(
+                () => CreateTestHttpResponseMessageMultHeaders(HttpStatusCode.OK, testHeaders, "test content"));
 
             using (ITestHost host = TestHelpers.GetJobHost(
                 this.loggerProvider,
@@ -891,12 +885,8 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
             StringValues accessControlStringValues = new StringValues(accessControlHeaders);
             testHeaders.Add("Access-Control-Expose-Headers", accessControlStringValues);
 
-            HttpResponseMessage testHttpResponseMessage = CreateTestHttpResponseMessageMultHeaders(
-                statusCode: HttpStatusCode.OK,
-                headers: testHeaders,
-                content: "test content");
-
-            HttpMessageHandler httpMessageHandler = MockSynchronousHttpMessageHandler(testHttpResponseMessage);
+            HttpMessageHandler httpMessageHandler = MockSynchronousHttpMessageHandler(
+                () => CreateTestHttpResponseMessageMultHeaders(HttpStatusCode.OK, testHeaders, "test content"));
 
             using (ITestHost host = TestHelpers.GetJobHost(
                 this.loggerProvider,
@@ -966,12 +956,8 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
             Dictionary<string, StringValues> testHeaders = new Dictionary<string, StringValues>();
             testHeaders.Add("Host", stringValues);
 
-            HttpResponseMessage testHttpResponseMessage = CreateTestHttpResponseMessageMultHeaders(
-                                                                                        statusCode: HttpStatusCode.OK,
-                                                                                        headers: testHeaders,
-                                                                                        content: "test content");
-
-            HttpMessageHandler httpMessageHandler = MockSynchronousHttpMessageHandler(testHttpResponseMessage);
+            HttpMessageHandler httpMessageHandler = MockSynchronousHttpMessageHandler(
+                () => CreateTestHttpResponseMessageMultHeaders(HttpStatusCode.OK, testHeaders, "test content"));
 
             using (ITestHost host = TestHelpers.GetJobHost(
                 this.loggerProvider,
@@ -1027,10 +1013,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
             testHeaders.Add("Retry-After", "1");
             testHeaders.Add("Location", "https://www.dummy-url.com");
 
-            HttpResponseMessage acceptedHttpResponseMessage = CreateTestHttpResponseMessage(
-                                                                                        statusCode: HttpStatusCode.Accepted,
-                                                                                        headers: testHeaders);
-            HttpMessageHandler httpMessageHandler = MockAsynchronousHttpMessageHandlerWithRetryAfter(acceptedHttpResponseMessage);
+            HttpMessageHandler httpMessageHandler = MockAsynchronousHttpMessageHandler(testHeaders, acceptedCount: 2);
 
             using (ITestHost host = TestHelpers.GetJobHost(
                 this.loggerProvider,
@@ -1073,11 +1056,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
             Dictionary<string, string> asyncTestHeaders = new Dictionary<string, string>();
             asyncTestHeaders.Add("Location", "https://www.dummy-location-url.com");
 
-            HttpResponseMessage acceptedHttpResponseMessage = CreateTestHttpResponseMessage(
-                statusCode: HttpStatusCode.Accepted,
-                headers: asyncTestHeaders);
-
-            HttpMessageHandler httpMessageHandler = MockAsynchronousHttpMessageHandler(acceptedHttpResponseMessage);
+            HttpMessageHandler httpMessageHandler = MockAsynchronousHttpMessageHandler(asyncTestHeaders, acceptedCount: 4);
 
             using (ITestHost host = TestHelpers.GetJobHost(
                 this.loggerProvider,
@@ -1253,10 +1232,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
             Dictionary<string, string> asyncTestHeaders = new Dictionary<string, string>();
             asyncTestHeaders.Add("Location", "https://www.dummy-location-url.com");
 
-            HttpResponseMessage acceptedHttpResponseMessage = CreateTestHttpResponseMessage(
-                                                                                               statusCode: HttpStatusCode.Accepted,
-                                                                                               headers: asyncTestHeaders);
-            HttpMessageHandler httpMessageHandler = MockAsynchronousHttpMessageHandlerLongRunning(acceptedHttpResponseMessage);
+            HttpMessageHandler httpMessageHandler = MockAsynchronousHttpMessageHandler(asyncTestHeaders, acceptedCount: 4);
 
             using (ITestHost host = TestHelpers.GetJobHost(
                 this.loggerProvider,
@@ -1352,44 +1328,24 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
             Dictionary<string, string> asyncTestHeadersTwo = new Dictionary<string, string>();
             asyncTestHeadersTwo.Add("Location", "https://www.dummy-location-url.com/AsyncRequestTwo");
 
-            HttpResponseMessage acceptedHttpResponseMessageOne = CreateTestHttpResponseMessage(
-                                                                                              statusCode: HttpStatusCode.Accepted,
-                                                                                              headers: asyncTestHeadersOne);
-            HttpResponseMessage acceptedHttpResponseMessageTwo = CreateTestHttpResponseMessage(
-                                                                                             statusCode: HttpStatusCode.Accepted,
-                                                                                             headers: asyncTestHeadersTwo);
-            HttpResponseMessage okHttpResponseMessage = CreateTestHttpResponseMessage(HttpStatusCode.OK);
-            HttpResponseMessage forbiddenResponseMessage = CreateTestHttpResponseMessage(HttpStatusCode.Forbidden);
+            var responsesOne = CreatePollingResponseQueue(asyncTestHeadersOne, acceptedCount: 4);
+            var responsesTwo = CreatePollingResponseQueue(asyncTestHeadersTwo, acceptedCount: 4);
 
             var handlerMock = new Mock<HttpMessageHandler>(MockBehavior.Strict);
             handlerMock
                .Protected()
                .Setup<Task<HttpResponseMessage>>("SendAsync", ItExpr.Is<HttpRequestMessage>(req => UriContainsGivenString(req, "AsyncRequestOne")), ItExpr.IsAny<CancellationToken>())
-               .ReturnsAsync(new Queue<HttpResponseMessage>(new[]
-                {
-                    acceptedHttpResponseMessageOne,
-                    acceptedHttpResponseMessageOne,
-                    acceptedHttpResponseMessageOne,
-                    acceptedHttpResponseMessageOne,
-                    okHttpResponseMessage,
-                }).Dequeue);
+               .ReturnsAsync(() => responsesOne.Dequeue()());
 
             handlerMock
                .Protected()
                .Setup<Task<HttpResponseMessage>>("SendAsync", ItExpr.Is<HttpRequestMessage>(req => UriContainsGivenString(req, "AsyncRequestTwo")), ItExpr.IsAny<CancellationToken>())
-               .ReturnsAsync(new Queue<HttpResponseMessage>(new[]
-               {
-                    acceptedHttpResponseMessageTwo,
-                    acceptedHttpResponseMessageTwo,
-                    acceptedHttpResponseMessageTwo,
-                    acceptedHttpResponseMessageTwo,
-                    okHttpResponseMessage,
-               }).Dequeue);
+               .ReturnsAsync(() => responsesTwo.Dequeue()());
 
             handlerMock
                 .Protected()
                 .Setup<Task<HttpResponseMessage>>("SendAsync", ItExpr.Is<HttpRequestMessage>(req => !UriContainsGivenString(req, "AsyncRequestOne") && !UriContainsGivenString(req, "AsyncRequestTwo")), ItExpr.IsAny<CancellationToken>())
-                .ReturnsAsync(forbiddenResponseMessage);
+                .ReturnsAsync(() => CreateTestHttpResponseMessage(HttpStatusCode.Forbidden));
 
             return handlerMock.Object;
         }
@@ -1586,19 +1542,16 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
 
         private static HttpMessageHandler MockSynchronousHttpMessageHandlerForTestingTokenSource()
         {
-            HttpResponseMessage okHttpResponseMessage = CreateTestHttpResponseMessage(HttpStatusCode.OK);
-            HttpResponseMessage forbiddenHttpResponseMessage = CreateTestHttpResponseMessage(HttpStatusCode.Forbidden);
-
             var handlerMock = new Mock<HttpMessageHandler>(MockBehavior.Strict);
             handlerMock
                .Protected()
                .Setup<Task<HttpResponseMessage>>("SendAsync", ItExpr.Is<HttpRequestMessage>(req => HasBearerToken(req)), ItExpr.IsAny<CancellationToken>())
-               .ReturnsAsync(okHttpResponseMessage);
+               .ReturnsAsync(() => CreateTestHttpResponseMessage(HttpStatusCode.OK));
 
             handlerMock
                .Protected()
                .Setup<Task<HttpResponseMessage>>("SendAsync", ItExpr.Is<HttpRequestMessage>(req => !HasBearerToken(req)), ItExpr.IsAny<CancellationToken>())
-               .ReturnsAsync(forbiddenHttpResponseMessage);
+               .ReturnsAsync(() => CreateTestHttpResponseMessage(HttpStatusCode.Forbidden));
 
             return handlerMock.Object;
         }
@@ -1691,43 +1644,29 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
             Dictionary<string, string> asyncTestHeaders = new Dictionary<string, string>();
             asyncTestHeaders.Add("Location", locationUrl);
 
-            HttpResponseMessage okHttpResponseMessage = CreateTestHttpResponseMessage(HttpStatusCode.OK);
-            HttpResponseMessage forbiddenHttpResponseMessage = CreateTestHttpResponseMessage(HttpStatusCode.Forbidden);
-            HttpResponseMessage acceptedHttpResponseMessage = CreateTestHttpResponseMessage(
-                                                                                               statusCode: HttpStatusCode.Accepted,
-                                                                                               headers: asyncTestHeaders);
-
             // Requests with token: for same-origin, all requests (initial + polls) carry the
             // token, so we return 202 four times then OK. For cross-origin, only the initial
             // request carries the token; if a poll also carries it, the token leaked and the
             // dequeue will throw (failing the test).
-            var withTokenQueue = crossOrigin
-                ? new Queue<HttpResponseMessage>(new[] { acceptedHttpResponseMessage })
-                : new Queue<HttpResponseMessage>(new[]
-                  {
-                      acceptedHttpResponseMessage,
-                      acceptedHttpResponseMessage,
-                      acceptedHttpResponseMessage,
-                      acceptedHttpResponseMessage,
-                      okHttpResponseMessage,
-                  });
+            var withTokenQueue = CreatePollingResponseQueue(
+                asyncTestHeaders,
+                acceptedCount: crossOrigin ? 1 : 4,
+                includeOkResponse: !crossOrigin);
 
             // Requests without token: for cross-origin polls this is expected (OK);
             // for same-origin this means the token was incorrectly stripped (Forbidden).
-            HttpResponseMessage withoutTokenResponse = crossOrigin
-                ? okHttpResponseMessage
-                : forbiddenHttpResponseMessage;
+            HttpStatusCode withoutTokenStatus = crossOrigin ? HttpStatusCode.OK : HttpStatusCode.Forbidden;
 
             var handlerMock = new Mock<HttpMessageHandler>(MockBehavior.Strict);
             handlerMock
                .Protected()
                .Setup<Task<HttpResponseMessage>>("SendAsync", ItExpr.Is<HttpRequestMessage>(req => HasBearerToken(req)), ItExpr.IsAny<CancellationToken>())
-               .ReturnsAsync(withTokenQueue.Dequeue);
+               .ReturnsAsync(() => withTokenQueue.Dequeue()());
 
             handlerMock
                .Protected()
                .Setup<Task<HttpResponseMessage>>("SendAsync", ItExpr.Is<HttpRequestMessage>(req => !HasBearerToken(req)), ItExpr.IsAny<CancellationToken>())
-               .ReturnsAsync(withoutTokenResponse);
+               .ReturnsAsync(() => CreateTestHttpResponseMessage(withoutTokenStatus));
 
             return handlerMock.Object;
         }
@@ -1740,40 +1679,19 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
             Dictionary<string, string> asyncTestHeadersTwo = new Dictionary<string, string>();
             asyncTestHeadersTwo.Add("Location", "https://www.dummy-location-url.com/AsyncRequestTwo");
 
-            HttpResponseMessage acceptedHttpResponseMessageOne = CreateTestHttpResponseMessage(
-                                                                                               statusCode: HttpStatusCode.Accepted,
-                                                                                               headers: asyncTestHeadersOne);
-
-            HttpResponseMessage acceptedHttpResponseMessageTwo = CreateTestHttpResponseMessage(
-                                                                                              statusCode: HttpStatusCode.Accepted,
-                                                                                              headers: asyncTestHeadersTwo);
-
-            HttpResponseMessage okHttpResponseMessage = CreateTestHttpResponseMessage(HttpStatusCode.OK);
+            var responsesOne = CreatePollingResponseQueue(asyncTestHeadersOne, acceptedCount: 4);
+            var responsesTwo = CreatePollingResponseQueue(asyncTestHeadersTwo, acceptedCount: 4);
 
             var handlerMock = new Mock<HttpMessageHandler>(MockBehavior.Strict);
             handlerMock
                .Protected()
                .Setup<Task<HttpResponseMessage>>("SendAsync", ItExpr.Is<HttpRequestMessage>(req => req.RequestUri.ToString().EndsWith("AsyncRequestOne")), ItExpr.IsAny<CancellationToken>())
-               .ReturnsAsync(new Queue<HttpResponseMessage>(new[]
-                {
-                    acceptedHttpResponseMessageOne,
-                    acceptedHttpResponseMessageOne,
-                    acceptedHttpResponseMessageOne,
-                    acceptedHttpResponseMessageOne,
-                    okHttpResponseMessage,
-                }).Dequeue);
+               .ReturnsAsync(() => responsesOne.Dequeue()());
 
             handlerMock
                 .Protected()
                 .Setup<Task<HttpResponseMessage>>("SendAsync", ItExpr.Is<HttpRequestMessage>(req => req.RequestUri.ToString().EndsWith("AsyncRequestTwo")), ItExpr.IsAny<CancellationToken>())
-                .ReturnsAsync(new Queue<HttpResponseMessage>(new[]
-                {
-                    acceptedHttpResponseMessageTwo,
-                    acceptedHttpResponseMessageTwo,
-                    acceptedHttpResponseMessageTwo,
-                    acceptedHttpResponseMessageTwo,
-                    okHttpResponseMessage,
-                }).Dequeue);
+                .ReturnsAsync(() => responsesTwo.Dequeue()());
 
             return handlerMock.Object;
         }
@@ -1782,14 +1700,6 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
         {
             Dictionary<string, string> asyncTestHeadersOne = new Dictionary<string, string>();
             asyncTestHeadersOne.Add("Location", "https://www.dummy-location-url.com/poll-status");
-
-            HttpResponseMessage acceptedHttpResponseMessage =
-                CreateTestHttpResponseMessage(
-                    statusCode: HttpStatusCode.Accepted,
-                    headers: asyncTestHeadersOne);
-
-            HttpResponseMessage okHttpResponseMessage = CreateTestHttpResponseMessage(HttpStatusCode.OK);
-            HttpResponseMessage forbiddenResponseMessage = CreateTestHttpResponseMessage(HttpStatusCode.Forbidden);
 
             var handlerMock = new Mock<HttpMessageHandler>(MockBehavior.Strict);
             handlerMock
@@ -1800,7 +1710,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
                         req => string.Equals(req.RequestUri.ToString(), "https://www.dummy-url.com/")
                             && req.Headers.Contains("x-functions-key")),
                     ItExpr.IsAny<CancellationToken>())
-               .ReturnsAsync(acceptedHttpResponseMessage);
+               .ReturnsAsync(() => CreateTestHttpResponseMessage(HttpStatusCode.Accepted, asyncTestHeadersOne));
 
             handlerMock
                 .Protected()
@@ -1810,7 +1720,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
                         req => req.RequestUri.ToString().EndsWith("poll-status")
                              && !req.Headers.Contains("x-functions-key")),
                     ItExpr.IsAny<CancellationToken>())
-                .ReturnsAsync(okHttpResponseMessage);
+                .ReturnsAsync(() => CreateTestHttpResponseMessage(HttpStatusCode.OK));
 
             handlerMock
                 .Protected()
@@ -1820,23 +1730,23 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
                         req => req.RequestUri.ToString().EndsWith("poll-status")
                              && req.Headers.Contains("x-functions-key")),
                     ItExpr.IsAny<CancellationToken>())
-                .ReturnsAsync(forbiddenResponseMessage);
+                .ReturnsAsync(() => CreateTestHttpResponseMessage(HttpStatusCode.Forbidden));
 
             return handlerMock.Object;
         }
 
-        private static HttpMessageHandler MockSynchronousHttpMessageHandler(HttpResponseMessage httpResponseMessage)
+        private static HttpMessageHandler MockSynchronousHttpMessageHandler(Func<HttpResponseMessage> createResponse)
         {
             var handlerMock = new Mock<HttpMessageHandler>(MockBehavior.Strict);
             handlerMock
                .Protected()
                .Setup<Task<HttpResponseMessage>>("SendAsync", ItExpr.IsAny<HttpRequestMessage>(), ItExpr.IsAny<CancellationToken>())
-               .ReturnsAsync(httpResponseMessage);
+               .ReturnsAsync(createResponse);
 
             return handlerMock.Object;
         }
 
-        private static HttpMessageHandler MockSynchronousHttpMessageHandlerWithTimeout(HttpResponseMessage httpResponseMessage, TimeSpan timeoutTimespan)
+        private static HttpMessageHandler MockSynchronousHttpMessageHandlerWithTimeout(Func<HttpResponseMessage> createResponse, TimeSpan timeoutTimespan)
         {
             var handlerMock = new Mock<HttpMessageHandler>(MockBehavior.Strict);
             handlerMock
@@ -1845,7 +1755,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
                .Returns(async () =>
                {
                    await Task.Delay(timeoutTimespan);
-                   return httpResponseMessage;
+                   return createResponse();
                });
 
             return handlerMock.Object;
@@ -1853,10 +1763,6 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
 
         private static HttpMessageHandler MockSynchronousHttpMessageHandlerWithTimeoutException(TimeSpan timeoutTimespan)
         {
-            HttpResponseMessage httpResponseMessage = CreateTestHttpResponseMessage(HttpStatusCode.OK);
-
-            httpResponseMessage.Content = new ExceptionThrowingContent(new OperationCanceledException());
-
             var handlerMock = new Mock<HttpMessageHandler>(MockBehavior.Strict);
             handlerMock
                .Protected()
@@ -1864,7 +1770,10 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
                .Returns(async () =>
                {
                    await Task.Delay(timeoutTimespan);
-                   return httpResponseMessage;
+                   return new HttpResponseMessage(HttpStatusCode.OK)
+                   {
+                       Content = new ExceptionThrowingContent(new OperationCanceledException()),
+                   };
                });
 
             return handlerMock.Object;
@@ -1916,57 +1825,48 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
 
         private static HttpMessageHandler MockHttpMessageHandlerCheckUserAgent()
         {
-            HttpResponseMessage okHttpResponseMessage = CreateTestHttpResponseMessage(HttpStatusCode.OK);
-            HttpResponseMessage forbiddenHttpResponseMessage = CreateTestHttpResponseMessage(HttpStatusCode.Forbidden);
-
             var handlerMock = new Mock<HttpMessageHandler>(MockBehavior.Strict);
             handlerMock
                .Protected()
                .Setup<Task<HttpResponseMessage>>("SendAsync", ItExpr.Is<HttpRequestMessage>(req => req.Headers.UserAgent != null), ItExpr.IsAny<CancellationToken>())
-               .ReturnsAsync(okHttpResponseMessage);
+               .ReturnsAsync(() => CreateTestHttpResponseMessage(HttpStatusCode.OK));
 
             handlerMock
                .Protected()
                .Setup<Task<HttpResponseMessage>>("SendAsync", ItExpr.Is<HttpRequestMessage>(req => req.Headers.UserAgent == null), ItExpr.IsAny<CancellationToken>())
-               .ReturnsAsync(forbiddenHttpResponseMessage);
+               .ReturnsAsync(() => CreateTestHttpResponseMessage(HttpStatusCode.Forbidden));
 
             return handlerMock.Object;
         }
 
         private static HttpMessageHandler MockHttpMessageHandlerCheckAcceptHeader()
         {
-            HttpResponseMessage okHttpResponseMessage = CreateTestHttpResponseMessage(HttpStatusCode.OK);
-            HttpResponseMessage forbiddenHttpResponseMessage = CreateTestHttpResponseMessage(HttpStatusCode.Forbidden);
-
             var handlerMock = new Mock<HttpMessageHandler>(MockBehavior.Strict);
             handlerMock
                .Protected()
                .Setup<Task<HttpResponseMessage>>("SendAsync", ItExpr.Is<HttpRequestMessage>(req => req.Headers.Accept != null), ItExpr.IsAny<CancellationToken>())
-               .ReturnsAsync(okHttpResponseMessage);
+               .ReturnsAsync(() => CreateTestHttpResponseMessage(HttpStatusCode.OK));
 
             handlerMock
                .Protected()
                .Setup<Task<HttpResponseMessage>>("SendAsync", ItExpr.Is<HttpRequestMessage>(req => req.Headers.Accept == null), ItExpr.IsAny<CancellationToken>())
-               .ReturnsAsync(forbiddenHttpResponseMessage);
+               .ReturnsAsync(() => CreateTestHttpResponseMessage(HttpStatusCode.Forbidden));
 
             return handlerMock.Object;
         }
 
         private static HttpMessageHandler MockHttpMessageHandlerContentType()
         {
-            HttpResponseMessage okHttpResponseMessage = CreateTestHttpResponseMessage(HttpStatusCode.OK);
-            HttpResponseMessage forbiddenHttpResponseMessage = CreateTestHttpResponseMessage(HttpStatusCode.Forbidden);
-
             var handlerMock = new Mock<HttpMessageHandler>(MockBehavior.Strict);
             handlerMock
                .Protected()
                .Setup<Task<HttpResponseMessage>>("SendAsync", ItExpr.Is<HttpRequestMessage>(req => !HasContentTypeHeader(req)), ItExpr.IsAny<CancellationToken>())
-               .ReturnsAsync(okHttpResponseMessage);
+               .ReturnsAsync(() => CreateTestHttpResponseMessage(HttpStatusCode.OK));
 
             handlerMock
                .Protected()
                .Setup<Task<HttpResponseMessage>>("SendAsync", ItExpr.Is<HttpRequestMessage>(req => HasContentTypeHeader(req)), ItExpr.IsAny<CancellationToken>())
-               .ReturnsAsync(forbiddenHttpResponseMessage);
+               .ReturnsAsync(() => CreateTestHttpResponseMessage(HttpStatusCode.Forbidden));
 
             return handlerMock.Object;
         }
@@ -1978,62 +1878,32 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
             return containsContentType;
         }
 
-        private static HttpMessageHandler MockAsynchronousHttpMessageHandler(HttpResponseMessage acceptedHttpResponseMessage)
+        private static HttpMessageHandler MockAsynchronousHttpMessageHandler(Dictionary<string, string> headers, int acceptedCount)
         {
-            HttpResponseMessage okHttpResponseMessage = CreateTestHttpResponseMessage(HttpStatusCode.OK);
+            var responses = CreatePollingResponseQueue(headers, acceptedCount);
 
             var handlerMock = new Mock<HttpMessageHandler>(MockBehavior.Strict);
             handlerMock
                .Protected()
                .Setup<Task<HttpResponseMessage>>("SendAsync", ItExpr.IsAny<HttpRequestMessage>(), ItExpr.IsAny<CancellationToken>())
-               .ReturnsAsync(new Queue<HttpResponseMessage>(new[]
-                {
-                    acceptedHttpResponseMessage,
-                    acceptedHttpResponseMessage,
-                    acceptedHttpResponseMessage,
-                    acceptedHttpResponseMessage,
-                    okHttpResponseMessage,
-                }).Dequeue);
+               .ReturnsAsync(() => responses.Dequeue()());
 
             return handlerMock.Object;
         }
 
-        private static HttpMessageHandler MockAsynchronousHttpMessageHandlerLongRunning(HttpResponseMessage acceptedHttpResponseMessage)
+        private static Queue<Func<HttpResponseMessage>> CreatePollingResponseQueue(
+            Dictionary<string, string> headers,
+            int acceptedCount,
+            bool includeOkResponse = true)
         {
-            HttpResponseMessage okHttpResponseMessage = CreateTestHttpResponseMessage(HttpStatusCode.OK);
+            Func<HttpResponseMessage> createAcceptedResponse = () => CreateTestHttpResponseMessage(HttpStatusCode.Accepted, headers);
+            var responses = new Queue<Func<HttpResponseMessage>>(Enumerable.Repeat(createAcceptedResponse, acceptedCount));
+            if (includeOkResponse)
+            {
+                responses.Enqueue(() => CreateTestHttpResponseMessage(HttpStatusCode.OK));
+            }
 
-            var handlerMock = new Mock<HttpMessageHandler>(MockBehavior.Strict);
-            handlerMock
-               .Protected()
-               .Setup<Task<HttpResponseMessage>>("SendAsync", ItExpr.IsAny<HttpRequestMessage>(), ItExpr.IsAny<CancellationToken>())
-               .ReturnsAsync(new Queue<HttpResponseMessage>(new[]
-                {
-                    acceptedHttpResponseMessage,
-                    acceptedHttpResponseMessage,
-                    acceptedHttpResponseMessage,
-                    acceptedHttpResponseMessage,
-                    okHttpResponseMessage,
-                }).Dequeue);
-
-            return handlerMock.Object;
-        }
-
-        private static HttpMessageHandler MockAsynchronousHttpMessageHandlerWithRetryAfter(HttpResponseMessage acceptedHttpResponseMessage)
-        {
-            HttpResponseMessage okHttpResponseMessage = CreateTestHttpResponseMessage(HttpStatusCode.OK);
-
-            var handlerMock = new Mock<HttpMessageHandler>(MockBehavior.Strict);
-            handlerMock
-               .Protected()
-               .Setup<Task<HttpResponseMessage>>("SendAsync", ItExpr.IsAny<HttpRequestMessage>(), ItExpr.IsAny<CancellationToken>())
-               .ReturnsAsync(new Queue<HttpResponseMessage>(new[]
-                {
-                    acceptedHttpResponseMessage,
-                    acceptedHttpResponseMessage,
-                    okHttpResponseMessage,
-                }).Dequeue);
-
-            return handlerMock.Object;
+            return responses;
         }
 
         private static HttpResponseMessage CreateTestHttpResponseMessage(
