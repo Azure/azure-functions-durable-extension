@@ -6,11 +6,12 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Azure.Storage.Blobs.Specialized;
 using DurableTask.AzureStorage;
 using DurableTask.AzureStorage.Tracking;
 using DurableTask.Core;
 using DurableTask.Core.Entities;
-using DurableTask.Core.Query;
+using Microsoft.Azure.WebJobs.Extensions.DurableTask.Grpc;
 using Microsoft.Azure.WebJobs.Extensions.DurableTask.Storage;
 using Microsoft.Azure.WebJobs.Host.Scale;
 using Microsoft.Extensions.Logging;
@@ -29,6 +30,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
     internal class AzureStorageDurabilityProvider : DurabilityProvider
     {
         private readonly AzureStorageOrchestrationService serviceClient;
+        private readonly Lazy<AzureStorageCompletionIndex> completionIndex;
         private readonly IStorageServiceClientProviderFactory clientProviderFactory;
         private readonly string connectionName;
         private readonly JObject storageOptionsJson;
@@ -37,6 +39,17 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
         private readonly object initLock = new object();
 
         private DurableTaskMetricsProvider singletonDurableTaskMetricsProvider;
+
+        internal AzureStorageDurabilityProvider(
+            AzureStorageOrchestrationServiceSettings settings,
+            IStorageServiceClientProviderFactory clientProviderFactory,
+            string connectionName,
+            AzureStorageOptions options,
+            ILogger logger)
+            : this(new AzureStorageOrchestrationService(settings), clientProviderFactory, connectionName, options, logger)
+        {
+            this.completionIndex = new Lazy<AzureStorageCompletionIndex>(() => CreateCompletionIndex(this.serviceClient, settings));
+        }
 
         public AzureStorageDurabilityProvider(
             AzureStorageOrchestrationService service,
@@ -178,21 +191,30 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
             return this.ConvertFrom(statusContext);
         }
 
-        internal override async Task<OrchestrationQueryResult> GetInstanceCompletionPageAsync(
-            IEnumerable<OrchestrationStatus> runtimeStatus, string continuationToken, CancellationToken cancellationToken)
+        internal override Task<(IReadOnlyList<string> InstanceIds, string LastInstanceKey)> ListInstanceIdsAsync(
+            ListInstanceIdsQuery query, CancellationToken cancellationToken) =>
+            this.completionIndex?.Value.ListAsync(query, cancellationToken) ?? base.ListInstanceIdsAsync(query, cancellationToken);
+
+        private static AzureStorageCompletionIndex CreateCompletionIndex(
+            AzureStorageOrchestrationService service, AzureStorageOrchestrationServiceSettings settings)
         {
-            // The general DTFx query adapter only disables inputs. Disable outputs too so
-            // enumerating IDs never downloads large payloads from blob storage.
+            // DTFx creates and deletes this container with the hub. Unlike -largemessages,
+            // its contents are not subject to per-instance prefix deletes.
+            var blobs = (settings.TrackingServiceClientProvider ?? settings.StorageAccountClientProvider).Blob;
+            string prefix = settings.HasTrackingStoreStorageAccount ? settings.TrackingStoreNamePrefix : settings.TaskHubName;
+            var index = blobs.CreateClient(blobs.CreateOptions())
+                .GetBlobContainerClient(settings.TaskHubName.ToLowerInvariant() + "-applease")
+                .GetBlockBlobClient("list-instance-ids/v1/" + prefix);
             var condition = new OrchestrationInstanceStatusQueryCondition
             {
-                RuntimeStatus = runtimeStatus,
+                RuntimeStatus = ListInstanceIdsQuery.TerminalStatuses,
+                TaskHubNames = settings.HasTrackingStoreStorageAccount ? new[] { settings.TaskHubName } : null,
                 ExcludeEntities = true,
                 FetchInput = false,
                 FetchOutput = false,
             };
-            DurableStatusQueryResult page = await this.serviceClient.GetOrchestrationStateAsync(
-                condition, 1000, continuationToken, cancellationToken);
-            return new OrchestrationQueryResult(page.OrchestrationState.ToArray(), page.ContinuationToken);
+            return new AzureStorageCompletionIndex(
+                index, (continuation, cancellation) => service.GetOrchestrationStateAsync(condition, 1000, continuation, cancellation));
         }
 
         public override bool ValidateDelayTime(TimeSpan timespan, out string errorMessage)

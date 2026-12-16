@@ -4,13 +4,20 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Threading;
 using System.Threading.Tasks;
+using Azure.Core.Pipeline;
+using Azure.Storage.Blobs;
+using Azure.Storage.Blobs.Specialized;
+using DurableTask.AzureStorage;
 using DurableTask.Core;
-using DurableTask.Core.Query;
 using Google.Protobuf.WellKnownTypes;
 using Grpc.Core;
 using Microsoft.Azure.WebJobs.Extensions.DurableTask.Grpc;
+using Microsoft.Azure.WebJobs.Extensions.DurableTask.Storage;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
@@ -27,12 +34,27 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
         private readonly Mock<ServerCallContext> context = new Mock<ServerCallContext>();
         private readonly DurableTaskExtension extension;
         private readonly TaskHubGrpcServer server;
+        private readonly Dictionary<string, DurableStatusQueryResult> pages = new Dictionary<string, DurableStatusQueryResult>();
+        private readonly IndexStorage storage = new IndexStorage();
+        private readonly HttpClient http;
+        private int pageReads;
+        private int rowReads;
+        private Action onPageRead;
 
         public ListInstanceIdsTests()
         {
             var service = Mock.Of<IOrchestrationService>();
             var client = Mock.Of<IOrchestrationServiceClient>();
             this.provider = new Mock<DurabilityProvider>("Test", service, client, "OtherConnection") { CallBase = true };
+            this.http = new HttpClient(this.storage);
+            var options = new BlobClientOptions { Transport = new HttpClientTransport(this.http) };
+            var blob = new BlockBlobClient(new Uri("https://storage.example/hub-applease/index"), options);
+
+            // Recreate the index on every RPC. Only the caller's bookmark and the
+            // conditional Blob requests can carry state across hosts.
+            this.provider.Setup(p => p.ListInstanceIdsAsync(It.IsAny<ListInstanceIdsQuery>(), It.IsAny<CancellationToken>()))
+                .Returns((ListInstanceIdsQuery query, CancellationToken token) =>
+                    new AzureStorageCompletionIndex(blob, this.ReadPageAsync).ListAsync(query, token));
             var factory = new Mock<IDurabilityProviderFactory>();
             factory.SetupGet(f => f.Name).Returns(AzureStorageDurabilityProviderFactory.ProviderName);
             factory.Setup(f => f.GetDurabilityProvider()).Returns(new DurabilityProvider("Default", service, client, "DefaultConnection"));
@@ -66,6 +88,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
             request.LastInstanceKey = first.LastInstanceKey;
             P.ListInstanceIdsResponse second = await this.ListAsync(request);
             Assert.Equal(new[] { "a", "0" }, second.InstanceIds);
+            Assert.Equal(3, this.pageReads);
 
             request.LastInstanceKey = second.LastInstanceKey;
             P.ListInstanceIdsResponse end = await this.ListAsync(request);
@@ -94,19 +117,238 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
 
         [Fact]
         [Trait("Category", PlatformSpecificHelpers.TestCategory)]
-        public async Task DefersCompletionsDuringTheScanUntilBothPartitionsCanBeReadAgain()
+        public async Task ReconcilesEarlierCompletionsThatBecomeVisibleAfterTheBookmark()
         {
             var request = new P.ListInstanceIdsRequest();
-            this.SetPage(null, "next", State("previous", Completion.AddSeconds(-1)));
-            this.SetPage("next", null, State("z", Completion.AddMilliseconds(1)));
-            P.ListInstanceIdsResponse first = await ListInstanceIdsQuery.ExecuteAsync(this.provider.Object, request, Completion, default);
-            Assert.Equal(new[] { "previous" }, first.InstanceIds);
-
-            // The first partition changed after it was scanned but before the second one completed.
-            this.SetPage(null, "next", State("a", Completion), State("previous", Completion.AddSeconds(-1)));
+            this.SetPage(null, "empty");
+            this.SetPage("empty", "last");
+            this.SetPage("last", null, State("z", Completion.AddSeconds(2)));
+            P.ListInstanceIdsResponse first = await this.ListAsync(request);
+            Assert.Equal(new[] { "z" }, first.InstanceIds);
             request.LastInstanceKey = first.LastInstanceKey;
-            P.ListInstanceIdsResponse next = await ListInstanceIdsQuery.ExecuteAsync(this.provider.Object, request, Completion.AddSeconds(1), default);
-            Assert.Equal(new[] { "a", "z" }, next.InstanceIds);
+
+            // Both times precede both scans. DTFx only now commits the earlier row.
+            this.SetPage(null, "empty", State("a", Completion.AddSeconds(1)));
+            P.ListInstanceIdsResponse next = await this.ListAsync(request);
+            Assert.Equal(new[] { "a" }, next.InstanceIds);
+            Assert.Equal(next, await this.ListAsync(request));
+            Assert.Equal(new[] { "a", "z" }, (await this.ListAsync(new P.ListInstanceIdsRequest())).InstanceIds);
+
+            request.LastInstanceKey = next.LastInstanceKey;
+            Assert.Empty((await this.ListAsync(request)).InstanceIds);
+            this.SetPage(null, "empty", State("a", Completion.AddSeconds(1)), State("b", Completion.AddSeconds(2)));
+            Assert.Equal(new[] { "b" }, (await this.ListAsync(request)).InstanceIds);
+            request.LastInstanceKey = first.LastInstanceKey;
+            Assert.Equal(next, await this.ListAsync(request));
+        }
+
+        [Fact]
+        [Trait("Category", PlatformSpecificHelpers.TestCategory)]
+        public async Task RetryingATailPageAfterAnUnrelatedRefreshReturnsTheSameBookmark()
+        {
+            var request = new P.ListInstanceIdsRequest { RuntimeStatus = { P.OrchestrationStatus.Completed } };
+            this.SetPage(null, null, State("z", Completion));
+            request.LastInstanceKey = (await this.ListAsync(request)).LastInstanceKey;
+            this.SetPage(null, "next", State("a", Completion));
+            this.SetPage("next", null, State("z", Completion));
+            P.ListInstanceIdsResponse result = await this.ListAsync(request);
+            Assert.Equal(new[] { "a" }, result.InstanceIds);
+
+            this.SetPage("next", null, State("failed", Completion, OrchestrationStatus.Failed), State("z", Completion));
+            await this.ListAsync(new P.ListInstanceIdsRequest { RuntimeStatus = { P.OrchestrationStatus.Failed } });
+            Assert.Equal(result, await this.ListAsync(request));
+        }
+
+        [Fact]
+        [Trait("Category", PlatformSpecificHelpers.TestCategory)]
+        public async Task BoundedWindowIncludesVisibleSubMillisecondCompletionRegardlessOfHostClock()
+        {
+            // The request ends in the same millisecond as the visible row. The
+            // caller's upper bound, not the reading host's clock, defines the window.
+            DateTime second = Completion.AddYears(100);
+            this.SetPage(null, null, State("x", second.AddTicks(2000)), State("late", second.AddTicks(5001)));
+            var request = new P.ListInstanceIdsRequest { CompletedTimeTo = second.AddTicks(5000).ToTimestamp() };
+            Assert.Equal(new[] { "x" }, (await this.ListAsync(request)).InstanceIds);
+            Assert.Equal(new[] { "x" }, (await this.ListAsync(request)).InstanceIds);
+        }
+
+        [Fact]
+        [Trait("Category", PlatformSpecificHelpers.TestCategory)]
+        public async Task BoundedDrainFinishesReconciliationBeforeSignalingExhaustion()
+        {
+            this.SetPage(null, "2", State("z", Completion));
+            this.SetPage("2", "3");
+            this.SetPage("3", "4");
+            this.SetPage("4", "5");
+            this.SetPage("5", null);
+            var request = new P.ListInstanceIdsRequest { CompletedTimeTo = Completion.ToTimestamp() };
+            request.LastInstanceKey = (await this.ListAsync(request)).LastInstanceKey;
+            this.SetPage("5", null, State("a", Completion.AddTicks(-1)));
+            Assert.Equal(new[] { "a" }, (await this.ListAsync(request)).InstanceIds);
+        }
+
+        [Fact]
+        [Trait("Category", PlatformSpecificHelpers.TestCategory)]
+        public async Task IndependentReadersResumeAfterARefreshMovesThePageAndCompactsAPurge()
+        {
+            OrchestrationState[] rows = Enumerable.Range(0, 1000).Select(i => State($"id{i:D4}", Completion)).ToArray();
+            this.SetPage(null, null, rows);
+            var completed = new P.ListInstanceIdsRequest { RuntimeStatus = { P.OrchestrationStatus.Completed }, PageSize = 500 };
+            P.ListInstanceIdsResponse first = await this.ListAsync(completed);
+            Assert.Equal("id0499", first.InstanceIds.Last());
+            completed.LastInstanceKey = first.LastInstanceKey;
+
+            this.SetPage(null, "rows", State("aaa", Completion), State("failure", Completion, OrchestrationStatus.Failed));
+            this.SetPage("rows", null, rows.Where(r => r.OrchestrationInstance.InstanceId != "id0500").ToArray());
+            var failed = new P.ListInstanceIdsRequest { RuntimeStatus = { P.OrchestrationStatus.Failed } };
+            P.ListInstanceIdsResponse other = await this.ListAsync(failed);
+            Assert.Equal(new[] { "failure" }, other.InstanceIds);
+
+            P.ListInstanceIdsResponse second = await this.ListAsync(completed);
+            Assert.Equal(rows.Skip(501).Select(r => r.OrchestrationInstance.InstanceId), second.InstanceIds);
+            Assert.Equal(second, await this.ListAsync(completed));
+            completed.LastInstanceKey = second.LastInstanceKey;
+            Assert.Equal(new[] { "aaa" }, (await this.ListAsync(completed)).InstanceIds);
+            failed.LastInstanceKey = other.LastInstanceKey;
+            Assert.Empty((await this.ListAsync(failed)).InstanceIds);
+        }
+
+        [Fact]
+        [Trait("Category", PlatformSpecificHelpers.TestCategory)]
+        public async Task ConcurrentPublisherRetriesOriginalBookmarkWithoutOverwritingTheWinner()
+        {
+            this.SetPage(null, null, State("z", Completion));
+            var request = new P.ListInstanceIdsRequest();
+            request.LastInstanceKey = (await this.ListAsync(request)).LastInstanceKey;
+            this.SetPage(null, null, State("a", Completion), State("z", Completion));
+            P.ListInstanceIdsResponse winner = null;
+            this.storage.BeforeWrite = async () =>
+            {
+                this.SetPage(null, null, State("a", Completion), State("b", Completion), State("z", Completion));
+                winner = await this.ListAsync(request);
+            };
+
+            P.ListInstanceIdsResponse retried = await this.ListAsync(request);
+            Assert.Equal(new[] { "a", "b" }, retried.InstanceIds);
+            Assert.Equal(winner, retried);
+            Assert.Equal(2, this.storage.Uploads);
+        }
+
+        [Fact]
+        [Trait("Category", PlatformSpecificHelpers.TestCategory)]
+        public async Task BookmarkRejectsChangedFiltersAndMissingOrRecreatedIndex()
+        {
+            this.SetPage(null, null, State("z", Completion));
+            var request = new P.ListInstanceIdsRequest();
+            request.LastInstanceKey = (await this.ListAsync(request)).LastInstanceKey;
+            request.CompletedTimeFrom = Completion.ToTimestamp();
+            Assert.Equal(StatusCode.InvalidArgument, (await Assert.ThrowsAsync<RpcException>(() => this.ListAsync(request))).StatusCode);
+            request.CompletedTimeFrom = null;
+            request.RuntimeStatus.Add(P.OrchestrationStatus.Completed);
+            Assert.Equal(StatusCode.InvalidArgument, (await Assert.ThrowsAsync<RpcException>(() => this.ListAsync(request))).StatusCode);
+            request.RuntimeStatus.Clear();
+
+            this.storage.CorruptMetadata();
+            Assert.Equal(StatusCode.FailedPrecondition, (await Assert.ThrowsAsync<RpcException>(() => this.ListAsync(request))).StatusCode);
+            this.storage.Delete();
+            Assert.Equal(StatusCode.FailedPrecondition, (await Assert.ThrowsAsync<RpcException>(() => this.ListAsync(request))).StatusCode);
+            Assert.Equal(1, this.pageReads);
+            await this.ListAsync(new P.ListInstanceIdsRequest());
+            Assert.Equal(StatusCode.FailedPrecondition, (await Assert.ThrowsAsync<RpcException>(() => this.ListAsync(request))).StatusCode);
+        }
+
+        [Fact]
+        [Trait("Category", PlatformSpecificHelpers.TestCategory)]
+        public async Task PagesUseRangesAndAnIdleSweepOnlyUpdatesMetadata()
+        {
+            const int count = 10000;
+            this.SetHistory(count);
+            var request = new P.ListInstanceIdsRequest { PageSize = 100 };
+            for (int skip = 0; skip < count; skip += request.PageSize)
+            {
+                P.ListInstanceIdsResponse page = await this.ListAsync(request);
+                Assert.Equal(Enumerable.Range(skip, request.PageSize).Select(i => $"id{count - i - 1:D6}"), page.InstanceIds);
+                request.LastInstanceKey = page.LastInstanceKey;
+            }
+
+            Assert.Equal(count, this.rowReads);
+            Assert.Equal(1, this.storage.Uploads);
+            Assert.InRange(this.storage.BytesRead, this.storage.Size, 3L * this.storage.Size);
+            int ranges = this.storage.RangeReads;
+            Assert.InRange(ranges, count / request.PageSize, 2 * count / request.PageSize);
+            Assert.True(this.storage.Requests <= (4 * count / request.PageSize) + 1);
+
+            int reads = this.rowReads;
+            do
+            {
+                int before = this.pageReads;
+                int blobRequests = this.storage.Requests;
+                P.ListInstanceIdsResponse idle = await this.ListAsync(request);
+                Assert.Empty(idle.InstanceIds);
+                Assert.Null(idle.LastInstanceKey);
+                Assert.InRange(this.pageReads - before, 1, 4);
+                Assert.InRange(this.storage.Requests - blobRequests, 1, 2);
+            }
+            while (this.rowReads - reads < count);
+
+            Assert.Equal(2 * count, this.rowReads);
+            Assert.Equal(ranges, this.storage.RangeReads);
+            Assert.Equal(1, this.storage.Uploads);
+            Assert.True(this.storage.MetadataWrites > 0);
+        }
+
+        [Fact]
+        [Trait("Category", PlatformSpecificHelpers.TestCategory)]
+        public async Task EmptyTailAdvancesSharedScanWithoutACallerBookmark()
+        {
+            this.SetHistory(5000);
+            var request = new P.ListInstanceIdsRequest { CompletedTimeFrom = Completion.AddMinutes(1).ToTimestamp() };
+            Assert.Empty((await this.ListAsync(request)).InstanceIds);
+            Assert.Equal(5, this.pageReads);
+            Assert.Empty((await this.ListAsync(request)).InstanceIds);
+            Assert.InRange(this.pageReads, 6, 9);
+            Assert.Equal(0, this.storage.RangeReads);
+            Assert.Equal(1, this.storage.Uploads);
+
+            this.SetPage("4000", null, State("new", Completion.AddMinutes(2)));
+            Assert.Equal(new[] { "new" }, (await this.ListAsync(request)).InstanceIds);
+            Assert.Equal(2, this.storage.Uploads);
+        }
+
+        [Fact]
+        [Trait("Category", PlatformSpecificHelpers.TestCategory)]
+        public async Task UnchangedFullRefreshDuringAnIdleSweepReadsWithTheUpdatedETag()
+        {
+            this.SetHistory(5000);
+            var tail = new P.ListInstanceIdsRequest { CompletedTimeFrom = Completion.AddMinutes(1).ToTimestamp() };
+            Assert.Empty((await this.ListAsync(tail)).InstanceIds);
+            Assert.Empty((await this.ListAsync(tail)).InstanceIds);
+            Assert.Equal(9, this.pageReads);
+
+            var request = new P.ListInstanceIdsRequest { PageSize = 1 };
+            Assert.Equal(new[] { "id004999" }, (await this.ListAsync(request)).InstanceIds);
+            Assert.Equal(14, this.pageReads);
+            Assert.Equal(1, this.storage.Uploads);
+        }
+
+        [Fact]
+        [Trait("Category", PlatformSpecificHelpers.TestCategory)]
+        public async Task IdleFilterDoesNotRereadAnOlderBatchOrMissANewMatch()
+        {
+            var request = new P.ListInstanceIdsRequest { CompletedTimeFrom = Completion.ToTimestamp() };
+            this.SetPage(null, null, State("seen", Completion));
+            request.LastInstanceKey = (await this.ListAsync(request)).LastInstanceKey;
+            this.SetPage(null, "older", State("seen", Completion));
+            this.SetPage("older", null, Enumerable.Range(0, 1000).Select(i => State($"old{i}", Completion.AddTicks(-1))).ToArray());
+            await this.ListAsync(new P.ListInstanceIdsRequest());
+
+            Assert.Empty((await this.ListAsync(request)).InstanceIds);
+            long bytes = this.storage.BytesRead;
+            Assert.Empty((await this.ListAsync(request)).InstanceIds);
+            Assert.Equal(bytes, this.storage.BytesRead);
+
+            this.SetPage(null, "older", State("new", Completion), State("seen", Completion));
+            Assert.Equal(new[] { "new" }, (await this.ListAsync(request)).InstanceIds);
         }
 
         [Fact]
@@ -130,8 +372,6 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
 
             P.ListInstanceIdsResponse page = await this.ListAsync(request);
             Assert.Equal(new[] { "lower", "upper" }, page.InstanceIds);
-            this.provider.Verify(p => p.GetInstanceCompletionPageAsync(
-                It.Is<IEnumerable<OrchestrationStatus>>(s => s.Single() == OrchestrationStatus.Failed), null, default));
             request.LastInstanceKey = page.LastInstanceKey;
             Assert.Empty((await this.ListAsync(request)).InstanceIds);
 
@@ -161,7 +401,8 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
                 Assert.Equal(StatusCode.InvalidArgument, error.StatusCode);
             }
 
-            this.provider.VerifyNoOtherCalls();
+            Assert.Equal(0, this.pageReads);
+            Assert.Equal(0, this.storage.Requests);
         }
 
         [Fact]
@@ -178,6 +419,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
         [Trait("Category", PlatformSpecificHelpers.TestCategory)]
         public async Task ProviderWithoutCompletionQueriesReturnsUnimplemented()
         {
+            this.provider.Setup(p => p.ListInstanceIdsAsync(It.IsAny<ListInstanceIdsQuery>(), It.IsAny<CancellationToken>())).CallBase();
             RpcException error = await Assert.ThrowsAsync<RpcException>(() => this.ListAsync(new P.ListInstanceIdsRequest()));
             Assert.Equal(StatusCode.Unimplemented, error.StatusCode);
             Assert.Contains("ListInstanceIds", error.Status.Detail);
@@ -189,15 +431,19 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
         {
             using var cancellation = new CancellationTokenSource();
             this.context.Protected().SetupGet<CancellationToken>("CancellationTokenCore").Returns(cancellation.Token);
-            this.provider.Setup(p => p.GetInstanceCompletionPageAsync(It.IsAny<IEnumerable<OrchestrationStatus>>(), null, cancellation.Token))
-                .Callback(cancellation.Cancel)
-                .ReturnsAsync(new OrchestrationQueryResult(Array.Empty<OrchestrationState>(), "more"));
+            this.onPageRead = cancellation.Cancel;
+            this.SetPage(null, "more");
 
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => this.ListAsync(new P.ListInstanceIdsRequest()));
-            Assert.Single(this.provider.Invocations);
+            Assert.Equal(1, this.pageReads);
+            Assert.Equal(0, this.storage.Uploads);
         }
 
-        public void Dispose() => this.extension.Dispose();
+        public void Dispose()
+        {
+            this.http.Dispose();
+            this.extension.Dispose();
+        }
 
         private static OrchestrationState State(string id, DateTime completed, OrchestrationStatus status = OrchestrationStatus.Completed) =>
             new OrchestrationState
@@ -211,10 +457,128 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
 
         private void SetPage(string token, string nextToken, params OrchestrationState[] states)
         {
-            this.provider.Setup(p => p.GetInstanceCompletionPageAsync(It.IsAny<IEnumerable<OrchestrationStatus>>(), token, default))
-                .ReturnsAsync(new OrchestrationQueryResult(states, nextToken));
+            this.pages[token ?? string.Empty] = new DurableStatusQueryResult { OrchestrationState = states, ContinuationToken = nextToken };
+        }
+
+        private void SetHistory(int count)
+        {
+            for (int start = 0; start < count; start += 1000)
+            {
+                this.SetPage(
+                    start == 0 ? null : start.ToString(),
+                    start + 1000 == count ? null : (start + 1000).ToString(),
+                    Enumerable.Range(start, 1000).Select(i => State($"id{i:D6}", Completion.AddTicks(count - i))).ToArray());
+            }
+        }
+
+        private Task<DurableStatusQueryResult> ReadPageAsync(string continuation, CancellationToken cancellation)
+        {
+            this.onPageRead?.Invoke();
+            DurableStatusQueryResult page = this.pages[continuation ?? string.Empty];
+            this.pageReads++;
+            this.rowReads += page.OrchestrationState.Count();
+            return Task.FromResult(page);
         }
 
         private Task<P.ListInstanceIdsResponse> ListAsync(P.ListInstanceIdsRequest request) => this.server.ListInstanceIds(request, this.context.Object);
+
+        // Exercise the real SDK's conditional requests and range buffering without
+        // sockets, timers, credentials or a shared emulator.
+        private sealed class IndexStorage : HttpMessageHandler
+        {
+            private byte[] content;
+            private string metadata;
+            private int version;
+
+            public int Requests { get; private set; }
+
+            public int Uploads { get; private set; }
+
+            public int MetadataWrites { get; private set; }
+
+            public long BytesRead { get; private set; }
+
+            public int RangeReads { get; private set; }
+
+            public int Size => this.content.Length;
+
+            public Func<Task> BeforeWrite { get; set; }
+
+            public void Delete() => this.content = null;
+
+            public void CorruptMetadata() => this.metadata = "invalid!";
+
+            protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            {
+                this.Requests++;
+                if (request.Method == HttpMethod.Put && this.BeforeWrite != null)
+                {
+                    Func<Task> callback = this.BeforeWrite;
+                    this.BeforeWrite = null;
+                    await callback();
+                }
+
+                string etag = $"\"{this.version}\"";
+                if ((this.content != null && request.Headers.IfNoneMatch.Any()) ||
+                    (request.Headers.IfMatch.Any() && request.Headers.IfMatch.Single().Tag != etag))
+                {
+                    return new HttpResponseMessage(HttpStatusCode.PreconditionFailed);
+                }
+
+                var response = new HttpResponseMessage(HttpStatusCode.OK);
+                if (request.Method == HttpMethod.Put)
+                {
+                    if (this.content == null)
+                    {
+                        Assert.Equal("*", request.Headers.IfNoneMatch.Single().Tag);
+                    }
+                    else
+                    {
+                        Assert.Equal(etag, request.Headers.IfMatch.Single().Tag);
+                    }
+
+                    if (request.RequestUri.Query.Contains("comp=metadata"))
+                    {
+                        this.MetadataWrites++;
+                    }
+                    else
+                    {
+                        this.content = await request.Content.ReadAsByteArrayAsync(cancellationToken);
+                        this.Uploads++;
+                        response.StatusCode = HttpStatusCode.Created;
+                    }
+
+                    this.metadata = request.Headers.GetValues("x-ms-meta-index").Single();
+                    this.version++;
+                }
+                else if (this.content == null)
+                {
+                    response.StatusCode = HttpStatusCode.NotFound;
+                    return response;
+                }
+                else if (request.Method == HttpMethod.Head)
+                {
+                    response.Content.Headers.ContentLength = this.content.Length;
+                }
+                else
+                {
+                    Assert.Equal(HttpMethod.Get, request.Method);
+                    Assert.Equal(etag, request.Headers.IfMatch.Single().Tag);
+                    var range = RangeHeaderValue.Parse(request.Headers.GetValues("x-ms-range").Single()).Ranges.Single();
+                    int from = (int)range.From.Value;
+                    int to = (int)Math.Min(range.To.Value, this.content.Length - 1);
+                    response.StatusCode = HttpStatusCode.PartialContent;
+                    response.Content = new ByteArrayContent(this.content, from, to - from + 1);
+                    response.Content.Headers.ContentRange = new ContentRangeHeaderValue(from, to, this.content.Length);
+                    this.BytesRead += to - from + 1;
+                    this.RangeReads++;
+                }
+
+                response.Headers.ETag = new EntityTagHeaderValue($"\"{this.version}\"");
+                response.Headers.Add("x-ms-meta-index", this.metadata);
+                response.Headers.Add("x-ms-blob-type", "BlockBlob");
+                return response;
+            }
+        }
     }
 }

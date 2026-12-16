@@ -402,8 +402,13 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
             this.LogClientOperationReceived(context, "ListInstanceIds", string.Empty);
             try
             {
-                return await ListInstanceIdsQuery.ExecuteAsync(
-                    this.GetDurabilityProvider(context), request, DateTime.UtcNow, context.CancellationToken);
+                var query = new ListInstanceIdsQuery(request);
+                var page = await this.GetDurabilityProvider(context).ListInstanceIdsAsync(query, context.CancellationToken);
+                return new P.ListInstanceIdsResponse
+                {
+                    InstanceIds = { page.InstanceIds },
+                    LastInstanceKey = page.LastInstanceKey,
+                };
             }
             catch (Exception ex) when (ex is NotImplementedException or NotSupportedException)
             {

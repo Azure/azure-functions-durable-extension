@@ -24,7 +24,7 @@
 
 ### New Features
 
-- Implemented `ListInstanceIds` on the host gRPC endpoint for Azure Storage. History exporters can page terminal orchestrations by completion time, using the instance ID to break ties. (#3477)
+- Implemented `ListInstanceIds` on the host gRPC endpoint for Azure Storage. Pages use completion time and instance ID, and later polls reconcile newly visible completions even if their timestamps precede the bookmark. The first query builds a shared index in the task hub's app-lease Blob container. (#3477)
 
 ### Bug Fixes
 
