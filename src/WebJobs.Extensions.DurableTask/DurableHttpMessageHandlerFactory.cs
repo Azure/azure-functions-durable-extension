@@ -21,13 +21,16 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
             this.httpClientHandler = handler;
         }
 
+        internal bool IsAutoRedirectDisabled { get; private set; }
+
         public HttpMessageHandler CreateHttpMessageHandler()
         {
             if (this.httpClientHandler == null)
             {
+                this.IsAutoRedirectDisabled = this.options?.Value?.HttpSettings?.AllowAutoRedirect == false;
                 this.httpClientHandler = new HttpClientHandler
                 {
-                    AllowAutoRedirect = this.options?.Value?.HttpSettings?.AllowAutoRedirect ?? true,
+                    AllowAutoRedirect = !this.IsAutoRedirectDisabled,
                 };
             }
 

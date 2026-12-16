@@ -21,13 +21,16 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
     {
         private readonly HttpClient httpClient;
         private readonly DurableTaskExtension config;
+        private readonly bool autoRedirectDisabled;
 
         public TaskHttpActivityShim(
             DurableTaskExtension config,
-            HttpClient httpClientFactory)
+            HttpClient httpClientFactory,
+            bool autoRedirectDisabled = false)
         {
             this.config = config ?? throw new ArgumentNullException(nameof(config));
             this.httpClient = httpClientFactory ?? throw new ArgumentNullException(nameof(httpClientFactory));
+            this.autoRedirectDisabled = autoRedirectDisabled;
         }
 
         public override string Run(TaskContext context, string input)
@@ -67,8 +70,8 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
                     if (durableHttpRequest.HttpRetryOptions.StatusCodesToRetry == null
                         || durableHttpRequest.HttpRetryOptions.StatusCodesToRetry.Count == 0)
                     {
-                        // Only 4xx and 5xx responses trigger retries by default.
-                        if ((int)response.StatusCode is >= 400 and < 600)
+                        // Preserve legacy retries unless the built-in transport was configured to return 3xx responses.
+                        if (!this.autoRedirectDisabled || (int)response.StatusCode is < 300 or >= 400)
                         {
                             response.EnsureSuccessStatusCode();
                         }

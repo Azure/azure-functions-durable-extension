@@ -30,11 +30,17 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
     {
         [Theory]
         [Trait("Category", PlatformSpecificHelpers.TestCategory)]
-        [InlineData(false, false)]
-        [InlineData(false, true)]
-        [InlineData(null, false)]
-        [InlineData(true, false)]
-        public async Task BuiltInHandlerHonorsHostRedirectSetting(bool? allowAutoRedirect, bool useDefaultRetryPolicy)
+        [InlineData(false, false, HttpStatusCode.Found)]
+        [InlineData(false, true, HttpStatusCode.Found)]
+        [InlineData(null, false, HttpStatusCode.Found)]
+        [InlineData(true, false, HttpStatusCode.Found)]
+        [InlineData(null, true, HttpStatusCode.NotModified)]
+        [InlineData(true, true, HttpStatusCode.NotModified)]
+        [InlineData(false, true, HttpStatusCode.NotModified)]
+        public async Task BuiltInHandlerHonorsHostRedirectSetting(
+            bool? allowAutoRedirect,
+            bool useDefaultRetryPolicy,
+            HttpStatusCode startStatus)
         {
             const string startPath = "/start";
             const string destinationPath = "/destination";
@@ -71,11 +77,11 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
                 requests.Enqueue(path);
                 context.Response.StatusCode = path switch
                 {
-                    startPath => StatusCodes.Status302Found,
+                    startPath => (int)startStatus,
                     destinationPath => StatusCodes.Status200OK,
                     _ => StatusCodes.Status404NotFound,
                 };
-                if (path == startPath)
+                if (path == startPath && startStatus == HttpStatusCode.Found)
                 {
                     context.Response.Headers.Location = destinationPath;
                 }
@@ -94,14 +100,25 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
                 httpRetryOptions: useDefaultRetryPolicy ? new HttpRetryOptions(TimeSpan.FromSeconds(1), 2) : null);
             var manager = (INameVersionObjectManager<TaskActivity>)extension;
             TaskActivity activity = manager.GetObject(HttpOptions.HttpTaskActivityReservedName, string.Empty);
-            string result = await activity.RunAsync(null, extension.MessageDataConverter.Serialize(new[] { request }));
+            string input = extension.MessageDataConverter.Serialize(new[] { request });
+            if (startStatus == HttpStatusCode.NotModified && allowAutoRedirect != false)
+            {
+                TaskFailureException failure = await Assert.ThrowsAsync<TaskFailureException>(() => activity.RunAsync(null, input));
+                Assert.Equal(startStatus, Assert.IsType<HttpRequestException>(failure.InnerException).StatusCode);
+                Assert.Equal(new[] { startPath }, requests.ToArray());
+                return;
+            }
 
+            string result = await activity.RunAsync(null, input);
             DurableHttpResponse response = JsonConvert.DeserializeObject<DurableHttpResponse>(result);
             if (allowAutoRedirect == false)
             {
                 Assert.Equal(new[] { startPath }, requests.ToArray());
-                Assert.Equal(HttpStatusCode.Found, response.StatusCode);
-                Assert.Equal(destinationPath, Assert.Single(response.Headers["Location"]));
+                Assert.Equal(startStatus, response.StatusCode);
+                if (startStatus == HttpStatusCode.Found)
+                {
+                    Assert.Equal(destinationPath, Assert.Single(response.Headers["Location"]));
+                }
             }
             else
             {
