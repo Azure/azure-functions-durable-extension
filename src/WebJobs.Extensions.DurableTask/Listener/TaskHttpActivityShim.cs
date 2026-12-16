@@ -67,9 +67,11 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
                     if (durableHttpRequest.HttpRetryOptions.StatusCodesToRetry == null
                         || durableHttpRequest.HttpRetryOptions.StatusCodesToRetry.Count == 0)
                     {
-                        // If HttpRetryOptions are provided, but no specific status codes are specified,
-                        // we will throw an exception on any 4xx or 5xx error to trigger retries.
-                        response.EnsureSuccessStatusCode();
+                        // Only 4xx and 5xx responses trigger retries by default.
+                        if ((int)response.StatusCode is >= 400 and < 600)
+                        {
+                            response.EnsureSuccessStatusCode();
+                        }
                     }
                     else if (durableHttpRequest.HttpRetryOptions.StatusCodesToRetry.Contains(response.StatusCode) == true)
                     {

@@ -30,10 +30,11 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
     {
         [Theory]
         [Trait("Category", PlatformSpecificHelpers.TestCategory)]
-        [InlineData(false)]
-        [InlineData(null)]
-        [InlineData(true)]
-        public async Task BuiltInHandlerHonorsHostRedirectSetting(bool? allowAutoRedirect)
+        [InlineData(false, false)]
+        [InlineData(false, true)]
+        [InlineData(null, false)]
+        [InlineData(true, false)]
+        public async Task BuiltInHandlerHonorsHostRedirectSetting(bool? allowAutoRedirect, bool useDefaultRetryPolicy)
         {
             const string startPath = "/start";
             const string destinationPath = "/destination";
@@ -86,7 +87,11 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
 
             var startUri = new Uri(new Uri(app.Urls.Single()), startPath);
             Assert.True(startUri.IsLoopback);
-            var request = new DurableHttpRequest(HttpMethod.Get, startUri, timeout: TimeSpan.FromSeconds(10));
+            var request = new DurableHttpRequest(
+                HttpMethod.Get,
+                startUri,
+                timeout: TimeSpan.FromSeconds(10),
+                httpRetryOptions: useDefaultRetryPolicy ? new HttpRetryOptions(TimeSpan.FromSeconds(1), 2) : null);
             var manager = (INameVersionObjectManager<TaskActivity>)extension;
             TaskActivity activity = manager.GetObject(HttpOptions.HttpTaskActivityReservedName, string.Empty);
             string result = await activity.RunAsync(null, extension.MessageDataConverter.Serialize(new[] { request }));
@@ -103,6 +108,29 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
                 Assert.Equal(new[] { startPath, destinationPath }, requests.ToArray());
                 Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             }
+        }
+
+        [Theory]
+        [Trait("Category", PlatformSpecificHelpers.TestCategory)]
+        [InlineData(HttpStatusCode.BadRequest, false)]
+        [InlineData(HttpStatusCode.InternalServerError, false)]
+        [InlineData(HttpStatusCode.Found, true)]
+        public async Task RetryPolicyRejectsRetryableResponses(HttpStatusCode statusCode, bool explicitlyListStatusCode)
+        {
+            var retryOptions = new HttpRetryOptions(TimeSpan.FromSeconds(1), 2);
+            if (explicitlyListStatusCode)
+            {
+                retryOptions.StatusCodesToRetry.Add(statusCode);
+            }
+
+            var request = new DurableHttpRequest(HttpMethod.Get, new Uri("http://localhost/request"), httpRetryOptions: retryOptions);
+            using var handler = new CallbackHandler((_, _) => Task.FromResult(new HttpResponseMessage(statusCode)));
+            using HttpClient client = CreateClient(handler);
+
+            TaskFailureException failure = await Assert.ThrowsAsync<TaskFailureException>(
+                () => RunActivityAsync(client, null, request: request));
+
+            Assert.IsType<HttpRequestException>(failure.InnerException);
         }
 
         [Theory]
