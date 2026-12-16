@@ -78,7 +78,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
                                 response.EnsureSuccessStatusCode();
                             }
                         }
-                        else if (durableHttpRequest.HttpRetryOptions.StatusCodesToRetry.Contains(response.StatusCode) == true)
+                        else if (durableHttpRequest.HttpRetryOptions.StatusCodesToRetry.Contains(response.StatusCode))
                         {
                             throw new HttpRequestException($"Status code {response.StatusCode} received, retry requested.");
                         }
