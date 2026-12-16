@@ -27,6 +27,7 @@ These minor releases incorporate the dependency updates from #3597. FunctionsSca
 ### Breaking Changes
 
 - For .NET isolated function-style and class-based activities, input deserialization failures now use `System.InvalidOperationException` as the top-level `TaskFailureDetails.ErrorType`; the original serializer exception type is preserved in `InnerFailure`. (#3531)
+- .NET isolated management URLs now honor `extensions.durableTask.httpSettings.useForwardedHost`. When the setting is omitted or `false`, links use the request's scheme and authority. Apps behind a trusted proxy that rely on forwarded URLs should set it to `true` in `host.json` and use a host extension version that passes the setting to the worker.
 
 ### Dependency Updates
 

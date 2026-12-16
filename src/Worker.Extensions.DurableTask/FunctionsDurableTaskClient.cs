@@ -27,17 +27,20 @@ internal sealed class FunctionsDurableTaskClient : DurableTaskClient, ILargePayl
         DurableTaskClient inner,
         string? queryString,
         string? httpBaseUrl,
-        ILargePayloadPurgeClient? purgeClient = null)
+        ILargePayloadPurgeClient? purgeClient = null,
+        bool useForwardedHost = false)
         : base(inner.Name)
     {
         this.inner = inner;
         this.purgeClient = purgeClient;
         this.QueryString = queryString;
         this.HttpBaseUrl = httpBaseUrl;
+        this.UseForwardedHost = useForwardedHost;
     }
 
     public string? QueryString { get; }
     public string? HttpBaseUrl { get; }
+    public bool UseForwardedHost { get; }
     public override DurableEntityClient Entities => this.inner.Entities;
 
     Task ILargePayloadAutoPurgeClient.SetLargePayloadAutoPurgeAsync(bool enabled, CancellationToken cancellation)

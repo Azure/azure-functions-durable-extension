@@ -17,6 +17,10 @@ namespace Microsoft.Azure.Functions.Worker;
 /// <summary>
 /// Extensions for <see cref="DurableTaskClient"/>
 /// </summary>
+/// <remarks>
+/// When an HTTP request is provided, management URLs use its scheme and authority unless
+/// the Durable Functions host explicitly enables forwarded headers with <c>httpSettings.useForwardedHost</c>.
+/// </remarks>
 public static class DurableTaskClientExtensions
 {
     /// <summary>
@@ -229,7 +233,9 @@ public static class DurableTaskClientExtensions
         // The base URL could be null if:
         // 1. The DurableTaskClient isn't a FunctionsDurableTaskClient (which would have the baseUrl from bindings)
         // 2. There's no valid HttpRequestData provided
-        string? baseUrl = request != null ? GetBaseUrlFromRequest(request) : GetBaseUrl(client);
+        string? baseUrl = request != null
+            ? GetBaseUrlFromRequest(request, client is FunctionsDurableTaskClient { UseForwardedHost: true })
+            : GetBaseUrl(client);
 
         if (baseUrl == null)
         {
@@ -275,11 +281,16 @@ public static class DurableTaskClientExtensions
             ?? throw new InvalidOperationException("A serializer is not configured for the worker.");
     }
 
-    private static string? GetBaseUrlFromRequest(HttpRequestData request)
+    private static string GetBaseUrlFromRequest(HttpRequestData request, bool useForwardedHost)
     {
         // Default to the scheme from the request URL
         string proto = request.Url.Scheme;
         string host = request.Url.Authority;
+
+        if (!useForwardedHost)
+        {
+            return $"{proto}://{host}";
+        }
 
         // Check for "Forwarded" header
         if (request.Headers.TryGetValues("Forwarded", out var forwardedHeaders))
