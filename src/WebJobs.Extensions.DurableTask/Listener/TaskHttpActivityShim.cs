@@ -21,13 +21,16 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
     {
         private readonly HttpClient httpClient;
         private readonly DurableTaskExtension config;
+        private readonly bool autoRedirectDisabled;
 
         public TaskHttpActivityShim(
             DurableTaskExtension config,
-            HttpClient httpClientFactory)
+            HttpClient httpClientFactory,
+            bool autoRedirectDisabled = false)
         {
             this.config = config ?? throw new ArgumentNullException(nameof(config));
             this.httpClient = httpClientFactory ?? throw new ArgumentNullException(nameof(httpClientFactory));
+            this.autoRedirectDisabled = autoRedirectDisabled;
         }
 
         public override string Run(TaskContext context, string input)
@@ -60,26 +63,31 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
                     }
                 }
 
-                if (durableHttpRequest.HttpRetryOptions != null)
+                using (response)
                 {
-                    // Based on what status codes are configured to retry, we throw an exception
-                    // to fail the activity so that the DTFx retry options are respected.
-                    if (durableHttpRequest.HttpRetryOptions.StatusCodesToRetry == null
-                        || durableHttpRequest.HttpRetryOptions.StatusCodesToRetry.Count == 0)
+                    if (durableHttpRequest.HttpRetryOptions != null)
                     {
-                        // If HttpRetryOptions are provided, but no specific status codes are specified,
-                        // we will throw an exception on any 4xx or 5xx error to trigger retries.
-                        response.EnsureSuccessStatusCode();
+                        // Based on what status codes are configured to retry, we throw an exception
+                        // to fail the activity so that the DTFx retry options are respected.
+                        if (durableHttpRequest.HttpRetryOptions.StatusCodesToRetry == null
+                            || durableHttpRequest.HttpRetryOptions.StatusCodesToRetry.Count == 0)
+                        {
+                            // Preserve legacy retries unless the built-in transport was configured to return 3xx responses.
+                            if (!this.autoRedirectDisabled || (int)response.StatusCode is < 300 or >= 400)
+                            {
+                                response.EnsureSuccessStatusCode();
+                            }
+                        }
+                        else if (durableHttpRequest.HttpRetryOptions.StatusCodesToRetry.Contains(response.StatusCode))
+                        {
+                            throw new HttpRequestException($"Status code {response.StatusCode} received, retry requested.");
+                        }
                     }
-                    else if (durableHttpRequest.HttpRetryOptions.StatusCodesToRetry.Contains(response.StatusCode) == true)
-                    {
-                        throw new HttpRequestException($"Status code {response.StatusCode} received, retry requested.");
-                    }
+
+                    DurableHttpResponse durableHttpResponse = await DurableHttpResponse.CreateDurableHttpResponseWithHttpResponseMessage(response);
+
+                    return JsonConvert.SerializeObject(durableHttpResponse);
                 }
-
-                DurableHttpResponse durableHttpResponse = await DurableHttpResponse.CreateDurableHttpResponseWithHttpResponseMessage(response);
-
-                return JsonConvert.SerializeObject(durableHttpResponse);
             }
             catch (HttpRequestException ex)
             {

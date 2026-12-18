@@ -19,6 +19,13 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
         public int DefaultAsyncRequestSleepTimeMilliseconds { get; set; } = 30000;
 
         /// <summary>
+        /// Gets or sets a value indicating whether the built-in Durable HTTP handler follows redirects.
+        /// Defaults to true. When false, the redirect response is returned without following it.
+        /// Custom HTTP handlers are not affected.
+        /// </summary>
+        public bool AllowAutoRedirect { get; set; } = true;
+
+        /// <summary>
         /// Gets or sets a value indicating whether to use forwarded headers for URL construction.
         /// </summary>
         public bool UseForwardedHost { get; set; } = false;

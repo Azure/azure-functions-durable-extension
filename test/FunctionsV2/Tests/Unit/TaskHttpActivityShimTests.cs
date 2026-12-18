@@ -2,11 +2,22 @@
 // Licensed under the MIT License. See LICENSE in the project root for license information.
 
 using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
+using DurableTask.Core;
 using DurableTask.Core.Exceptions;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Azure.WebJobs.Host.Config;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Newtonsoft.Json;
@@ -17,6 +28,142 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
 {
     public class TaskHttpActivityShimTests
     {
+        [Theory]
+        [Trait("Category", PlatformSpecificHelpers.TestCategory)]
+        [InlineData(false, false, HttpStatusCode.Found)]
+        [InlineData(false, true, HttpStatusCode.Found)]
+        [InlineData(null, false, HttpStatusCode.Found)]
+        [InlineData(true, false, HttpStatusCode.Found)]
+        [InlineData(null, true, HttpStatusCode.NotModified)]
+        [InlineData(true, true, HttpStatusCode.NotModified)]
+        [InlineData(false, true, HttpStatusCode.NotModified)]
+        public async Task BuiltInHandlerHonorsHostRedirectSetting(
+            bool? allowAutoRedirect,
+            bool useDefaultRetryPolicy,
+            HttpStatusCode startStatus)
+        {
+            const string startPath = "/start";
+            const string destinationPath = "/destination";
+            var configuration = new Dictionary<string, string>
+            {
+                ["AzureWebJobs:extensions:durableTask:storageProvider:type"] = "Emulator",
+            };
+            if (allowAutoRedirect.HasValue)
+            {
+                configuration["AzureWebJobs:extensions:durableTask:httpSettings:allowAutoRedirect"] = allowAutoRedirect.Value.ToString();
+            }
+
+            using IHost host = new HostBuilder()
+                .ConfigureAppConfiguration(config => config.AddInMemoryCollection(configuration))
+                .ConfigureWebJobs(webJobs => webJobs.AddDurableTask())
+                .ConfigureServices(services =>
+                {
+                    services.AddSingleton<IDurabilityProviderFactory, EmulatorDurabilityProviderFactory>();
+                    services.AddSingleton(TestHelpers.GetMockPlatformInformationService());
+                })
+                .Build();
+            var handlerFactory = host.Services.GetRequiredService<IDurableHttpMessageHandlerFactory>();
+            using var handler = Assert.IsType<HttpClientHandler>(handlerFactory.CreateHttpMessageHandler());
+            handler.UseProxy = false;
+            var extension = host.Services.GetServices<IExtensionConfigProvider>().OfType<DurableTaskExtension>().Single();
+
+            var requests = new ConcurrentQueue<string>();
+            var builder = WebApplication.CreateSlimBuilder();
+            builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0));
+            await using var app = builder.Build();
+            app.Run(context =>
+            {
+                string path = context.Request.Path.Value;
+                requests.Enqueue(path);
+                context.Response.StatusCode = path switch
+                {
+                    startPath => (int)startStatus,
+                    destinationPath => StatusCodes.Status200OK,
+                    _ => StatusCodes.Status404NotFound,
+                };
+                if (path == startPath && startStatus == HttpStatusCode.Found)
+                {
+                    context.Response.Headers.Location = destinationPath;
+                }
+
+                return Task.CompletedTask;
+            });
+            using var startupTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await app.StartAsync(startupTimeout.Token);
+
+            var startUri = new Uri(new Uri(app.Urls.Single()), startPath);
+            Assert.True(startUri.IsLoopback);
+            var request = new DurableHttpRequest(
+                HttpMethod.Get,
+                startUri,
+                timeout: TimeSpan.FromSeconds(10),
+                httpRetryOptions: useDefaultRetryPolicy ? new HttpRetryOptions(TimeSpan.FromSeconds(1), 2) : null);
+            var manager = (INameVersionObjectManager<TaskActivity>)extension;
+            TaskActivity activity = manager.GetObject(HttpOptions.HttpTaskActivityReservedName, string.Empty);
+            string input = extension.MessageDataConverter.Serialize(new[] { request });
+            if (startStatus == HttpStatusCode.NotModified && allowAutoRedirect != false)
+            {
+                TaskFailureException failure = await Assert.ThrowsAsync<TaskFailureException>(() => activity.RunAsync(null, input));
+                Assert.Equal(startStatus, Assert.IsType<HttpRequestException>(failure.InnerException).StatusCode);
+                Assert.Equal(new[] { startPath }, requests.ToArray());
+                return;
+            }
+
+            string result = await activity.RunAsync(null, input);
+            DurableHttpResponse response = JsonConvert.DeserializeObject<DurableHttpResponse>(result);
+            if (allowAutoRedirect == false)
+            {
+                Assert.Equal(new[] { startPath }, requests.ToArray());
+                Assert.Equal(startStatus, response.StatusCode);
+                if (startStatus == HttpStatusCode.Found)
+                {
+                    Assert.Equal(destinationPath, Assert.Single(response.Headers["Location"]));
+                }
+            }
+            else
+            {
+                Assert.Equal(new[] { startPath, destinationPath }, requests.ToArray());
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            }
+        }
+
+        [Theory]
+        [Trait("Category", PlatformSpecificHelpers.TestCategory)]
+        [InlineData(HttpStatusCode.OK, false)]
+        [InlineData(HttpStatusCode.BadRequest, false)]
+        [InlineData(HttpStatusCode.InternalServerError, false)]
+        [InlineData(HttpStatusCode.Found, true)]
+        public async Task ActivityDisposesResponseAfterSuccessOrRetryFailure(HttpStatusCode statusCode, bool explicitlyListStatusCode)
+        {
+            var retryOptions = new HttpRetryOptions(TimeSpan.FromSeconds(1), 2);
+            if (explicitlyListStatusCode)
+            {
+                retryOptions.StatusCodesToRetry.Add(statusCode);
+            }
+
+            var request = new DurableHttpRequest(HttpMethod.Get, new Uri("http://localhost/request"), httpRetryOptions: retryOptions);
+            using var response = new HttpResponseMessage(statusCode) { Content = new StringContent("response body") };
+            HttpContent content = response.Content;
+            using var handler = new CallbackHandler((_, _) => Task.FromResult(response));
+            using HttpClient client = CreateClient(handler);
+
+            if (statusCode == HttpStatusCode.OK)
+            {
+                string result = await RunActivityAsync(client, null, request: request);
+                var durableResponse = JsonConvert.DeserializeObject<DurableHttpResponse>(result);
+                Assert.Equal(statusCode, durableResponse.StatusCode);
+                Assert.Equal("response body", durableResponse.Content);
+            }
+            else
+            {
+                TaskFailureException failure = await Assert.ThrowsAsync<TaskFailureException>(
+                    () => RunActivityAsync(client, null, request: request));
+                Assert.IsType<HttpRequestException>(failure.InnerException);
+            }
+
+            await Assert.ThrowsAsync<ObjectDisposedException>(() => content.ReadAsStringAsync());
+        }
+
         [Theory]
         [Trait("Category", PlatformSpecificHelpers.TestCategory)]
         [InlineData(false, false, false)]

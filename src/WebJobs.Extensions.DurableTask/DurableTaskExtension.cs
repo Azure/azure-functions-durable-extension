@@ -74,6 +74,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
         private readonly ITelemetryActivator telemetryActivator;
 #pragma warning restore CS0169
         private readonly bool isOptionsConfigured;
+        private readonly bool durableHttpAutoRedirectDisabled;
         private readonly Guid extensionGuid;
 
         private ILocalGrpcListener localGrpcListener;
@@ -147,11 +148,12 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
 
             if (durableHttpMessageHandlerFactory == null)
             {
-                durableHttpMessageHandlerFactory = new DurableHttpMessageHandlerFactory();
+                durableHttpMessageHandlerFactory = new DurableHttpMessageHandlerFactory(options);
             }
 
             DurableHttpClientFactory durableHttpClientFactory = new DurableHttpClientFactory();
             this.durableHttpClient = durableHttpClientFactory.GetClient(durableHttpMessageHandlerFactory);
+            this.durableHttpAutoRedirectDisabled = durableHttpMessageHandlerFactory is DurableHttpMessageHandlerFactory { IsAutoRedirectDisabled: true };
 
             this.MessageDataConverter = CreateMessageDataConverter(messageSerializerSettingsFactory);
             this.ErrorDataConverter = this.CreateErrorDataConverter(errorSerializerSettingsFactory);
@@ -731,7 +733,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
         {
             if (IsDurableHttpTask(name))
             {
-                return new TaskHttpActivityShim(this, this.durableHttpClient);
+                return new TaskHttpActivityShim(this, this.durableHttpClient, this.durableHttpAutoRedirectDisabled);
             }
 
             FunctionName activityFunction = new FunctionName(name);
