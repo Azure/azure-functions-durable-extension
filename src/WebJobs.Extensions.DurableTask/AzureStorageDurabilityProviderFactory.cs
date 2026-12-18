@@ -171,10 +171,9 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
             this.EnsureDefaultClientSettingsInitialized();
             if (this.defaultStorageProvider == null)
             {
-                var defaultService = new AzureStorageOrchestrationService(this.defaultSettings);
                 ILogger logger = this.loggerFactory.CreateLogger(LoggerName);
                 this.defaultStorageProvider = new AzureStorageDurabilityProvider(
-                    defaultService,
+                    this.defaultSettings,
                     this.clientProviderFactory,
                     this.DefaultConnectionName,
                     this.azureStorageOptions,
@@ -216,7 +215,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
             {
                 ILogger logger = this.loggerFactory.CreateLogger(LoggerName);
                 innerClient = new AzureStorageDurabilityProvider(
-                    new AzureStorageOrchestrationService(settings),
+                    settings,
                     this.clientProviderFactory,
                     connectionName,
                     this.azureStorageOptions,
