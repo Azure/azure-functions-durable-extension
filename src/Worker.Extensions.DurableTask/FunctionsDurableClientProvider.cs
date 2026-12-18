@@ -103,10 +103,10 @@ internal partial class FunctionsDurableClientProvider : IAsyncDisposable
 
     internal FunctionsDurableTaskClient CreateBoundClient(
         Uri endpoint, string? taskHub, string? connectionName, int? maxGrpcMessageSizeInBytes,
-        TimeSpan grpcHttpClientTimeout, string? queryString, string? httpBaseUrl)
+        TimeSpan grpcHttpClientTimeout, string? queryString, string? httpBaseUrl, bool useForwardedHost = false)
     {
         ClientHolder holder = this.GetOrCreateClient(endpoint, taskHub, connectionName, maxGrpcMessageSizeInBytes, grpcHttpClientTimeout);
-        return new FunctionsDurableTaskClient(holder.Client, queryString, httpBaseUrl, holder.PurgeClient);
+        return new FunctionsDurableTaskClient(holder.Client, queryString, httpBaseUrl, holder.PurgeClient, useForwardedHost);
     }
 
     private ClientHolder GetOrCreateClient(Uri endpoint, string? taskHub, string? connectionName, int? maxGrpcMessageSizeInBytes, TimeSpan grpcHttpClientTimeout)

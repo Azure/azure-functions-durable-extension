@@ -13,7 +13,8 @@ namespace Microsoft.Azure.Functions.Worker.Tests
     /// </summary>
     public class FunctionsDurableTaskClientTests
     {
-        private FunctionsDurableTaskClient GetTestFunctionsDurableTaskClient(string? baseUrl = null, OrchestrationMetadata? orchestrationMetadata = null)
+        private FunctionsDurableTaskClient GetTestFunctionsDurableTaskClient(
+            string? baseUrl = null, OrchestrationMetadata? orchestrationMetadata = null, bool useForwardedHost = false)
         {
             // construct mock client
 
@@ -32,7 +33,8 @@ namespace Microsoft.Azure.Functions.Worker.Tests
             }
 
             DurableTaskClient durableClient = durableClientMock.Object;
-            FunctionsDurableTaskClient client = new FunctionsDurableTaskClient(durableClient, queryString: null, httpBaseUrl: baseUrl);
+            FunctionsDurableTaskClient client = new FunctionsDurableTaskClient(
+                durableClient, queryString: null, httpBaseUrl: baseUrl, useForwardedHost: useForwardedHost);
             return client;
         }
 
@@ -67,11 +69,13 @@ namespace Microsoft.Azure.Functions.Worker.Tests
         /// <summary>
         /// Test that the `CreateHttpManagementPayload` method returns the expected payload structure without HttpRequestData.
         /// </summary>
-        [Fact]
-        public void CreateHttpManagementPayload_WithBaseUrl()
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void CreateHttpManagementPayload_WithBaseUrl(bool useForwardedHost)
         {
             const string BaseUrl = "http://localhost:7071/runtime/webhooks/durabletask";
-            FunctionsDurableTaskClient client = this.GetTestFunctionsDurableTaskClient(BaseUrl);
+            FunctionsDurableTaskClient client = this.GetTestFunctionsDurableTaskClient(BaseUrl, useForwardedHost: useForwardedHost);
             string instanceId = "testInstanceIdWithHostBaseUrl";
 
             HttpManagementPayload payload = client.CreateHttpManagementPayload(instanceId);
@@ -215,20 +219,19 @@ namespace Microsoft.Azure.Functions.Worker.Tests
         }
 
         /// <summary>
-        /// Tests the `GetBaseUrlFromRequest` can return the right base URL from the HttpRequestData with different forwarding or proxies.
-        /// This test covers the following scenarios:
-        /// - Using the "Forwarded" header
-        /// - Using "X-Forwarded-Proto" and "X-Forwarded-Host" headers
-        /// - Using only "X-Forwarded-Host" with default protocol
-        /// - no headers
+        /// Tests that payload links and the response Location use the same base URL for each forwarding configuration.
         /// </summary>
         [Theory]
-        [InlineData("Forwarded", "proto=https;host=forwarded.example.com","","", "https://forwarded.example.com/runtime/webhooks/durabletask")]
-        [InlineData("X-Forwarded-Proto", "https", "X-Forwarded-Host", "xforwarded.example.com", "https://xforwarded.example.com/runtime/webhooks/durabletask")]
-        [InlineData("", "", "X-Forwarded-Host", "test.net", "https://test.net/runtime/webhooks/durabletask")]
-        [InlineData("", "", "", "", "https://localhost:7075/runtime/webhooks/durabletask")] // Default base URL for empty headers
-        public void TestHttpRequestDataForwardingHandling(string header1, string? value1, string header2, string value2, string expectedBaseUrl)
+        [InlineData(true, "Forwarded", "proto=http;host=proxy.example", "", "", "http://proxy.example")]
+        [InlineData(false, "Forwarded", "proto=http;host=proxy.example", "", "", "https://localhost:7075")]
+        [InlineData(true, "X-Forwarded-Proto", "http", "X-Forwarded-Host", "proxy.example", "http://proxy.example")]
+        [InlineData(false, "X-Forwarded-Proto", "http", "X-Forwarded-Host", "proxy.example", "https://localhost:7075")]
+        [InlineData(true, "", "", "X-Forwarded-Host", "proxy.example", "https://proxy.example")]
+        [InlineData(true, "", "", "", "", "https://localhost:7075")]
+        public async Task TestHttpRequestDataForwardingHandling(
+            bool useForwardedHost, string header1, string value1, string header2, string value2, string expectedOrigin)
         {
+            const string InstanceId = "testInstanceId";
             var headers = new HttpHeadersCollection();
             if (!string.IsNullOrEmpty(header1))
             {
@@ -240,10 +243,21 @@ namespace Microsoft.Azure.Functions.Worker.Tests
             }
 
             var request = this.MockHttpRequestAndResponseData(headers);
-            var client = this.GetTestFunctionsDurableTaskClient();
+            var client = this.GetTestFunctionsDurableTaskClient(useForwardedHost: useForwardedHost);
 
-            var payload = client.CreateHttpManagementPayload("testInstanceId", request);
-            AssertHttpManagementPayload(payload, expectedBaseUrl, "testInstanceId");
+            string expectedBaseUrl = $"{expectedOrigin}/runtime/webhooks/durabletask";
+            HttpManagementPayload payload = client.CreateHttpManagementPayload(InstanceId, request);
+            AssertHttpManagementPayload(payload, expectedBaseUrl, InstanceId);
+
+            HttpResponseData response = await client.CreateCheckStatusResponseAsync(request, InstanceId);
+            Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+            Assert.Equal(payload.StatusQueryGetUri, Assert.Single(response.Headers.GetValues("Location")));
+
+            response.Body.Position = 0;
+            using var reader = new StreamReader(response.Body);
+            var responsePayload = JsonConvert.DeserializeObject<HttpManagementPayload>(await reader.ReadToEndAsync());
+            Assert.NotNull(responsePayload);
+            AssertHttpManagementPayload(responsePayload, expectedBaseUrl, InstanceId);
         }
 
 

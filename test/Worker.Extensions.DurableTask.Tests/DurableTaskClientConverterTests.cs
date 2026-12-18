@@ -20,21 +20,23 @@ public class DurableTaskClientConverterTests
     {
         await using var provider = CreateProvider();
         var converter = new DurableTaskClientConverter(provider);
-        var first = await Convert(converter, Binding("hub-a", "connection-a", "code=first", "https://first.example/runtime/webhooks/durabletask"));
-        var second = await Convert(converter, Binding("hub-a", "connection-a", "code=second", "https://second.example/runtime/webhooks/durabletask"));
+        var first = await Convert(converter, Binding("hub-a", "connection-a", "label=first", "https://first.example/runtime/webhooks/durabletask", useForwardedHost: true));
+        var second = await Convert(converter, Binding("hub-a", "connection-a", "label=second", "https://second.example/runtime/webhooks/durabletask", useForwardedHost: false));
 
         Assert.NotSame(first, second);
         Assert.IsAssignableFrom<DurableTaskClient>(first);
         Assert.IsAssignableFrom<ILargePayloadPurgeClient>(first);
         Assert.Same(Field(first, "inner"), Field(second, "inner"));
         Assert.Same(Field(first, "purgeClient"), Field(second, "purgeClient"));
-        Assert.Equal("code=first", first.QueryString);
-        Assert.Equal("code=second", second.QueryString);
+        Assert.Equal("label=first", first.QueryString);
+        Assert.Equal("label=second", second.QueryString);
         Assert.Equal("https://first.example/runtime/webhooks/durabletask", first.HttpBaseUrl);
         Assert.Equal("https://second.example/runtime/webhooks/durabletask", second.HttpBaseUrl);
+        Assert.True(first.UseForwardedHost);
+        Assert.False(second.UseForwardedHost);
         Assert.Contains("https://first.example/runtime/webhooks/durabletask", first.CreateHttpManagementPayload("instance").StatusQueryGetUri);
-        Assert.Contains("code=first", first.CreateHttpManagementPayload("instance").StatusQueryGetUri);
-        Assert.Contains("code=second", second.CreateHttpManagementPayload("instance").StatusQueryGetUri);
+        Assert.Contains("label=first", first.CreateHttpManagementPayload("instance").StatusQueryGetUri);
+        Assert.Contains("label=second", second.CreateHttpManagementPayload("instance").StatusQueryGetUri);
         await first.DisposeAsync();
         Assert.Same(Field(second, "inner"), provider.GetClient(new Uri("http://127.0.0.1:12345"), "hub-a", "connection-a", 4194304, TimeSpan.FromSeconds(90)));
     }
@@ -52,14 +54,17 @@ public class DurableTaskClientConverterTests
         Assert.NotSame(Field(first, "purgeClient"), Field(second, "purgeClient"));
     }
 
-    [Fact]
-    public async Task MinimalValidPayloadRetainsLegacyDefaults()
+    [Theory]
+    [InlineData("""{"rpcBaseUrl":"http://127.0.0.1:12345"}""")]
+    [InlineData("""{"rpcBaseUrl":"http://127.0.0.1:12345","useForwardedHost":null}""")]
+    public async Task MinimalValidPayloadRetainsLegacyDefaults(string source)
     {
         await using var provider = CreateProvider();
         var converter = new DurableTaskClientConverter(provider);
-        var client = await Convert(converter, """{"rpcBaseUrl":"http://127.0.0.1:12345"}""");
+        var client = await Convert(converter, source);
         Assert.Null(client.QueryString);
         Assert.Null(client.HttpBaseUrl);
+        Assert.False(client.UseForwardedHost);
         Assert.Same(Field(client, "inner"), provider.GetClient(new Uri("http://127.0.0.1:12345"), null, null, 0, TimeSpan.FromSeconds(100)));
     }
 
@@ -133,7 +138,7 @@ public class DurableTaskClientConverterTests
     private static FunctionsDurableClientProvider CreateProvider() =>
         new(NullLoggerFactory.Instance, Options.Create(new DurableTaskClientOptions()));
 
-    private static string Binding(string hub, string connection, string? query, string? baseUrl) =>
+    private static string Binding(string hub, string connection, string? query, string? baseUrl, bool? useForwardedHost = null) =>
         JsonSerializer.Serialize(new
         {
             rpcBaseUrl = "http://127.0.0.1:12345",
@@ -143,6 +148,7 @@ public class DurableTaskClientConverterTests
             httpBaseUrl = baseUrl,
             maxGrpcMessageSizeInBytes = 4194304,
             grpcHttpClientTimeout = JsonSerializer.Serialize(TimeSpan.FromSeconds(90)),
+            useForwardedHost,
         });
 
     private static ConverterContext Context(object? source)
