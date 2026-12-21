@@ -11,6 +11,7 @@ using DurableTask.Core.Entities;
 using DurableTask.Core.Exceptions;
 using DurableTask.Core.History;
 using DurableTask.Core.Query;
+using Microsoft.Azure.WebJobs.Extensions.DurableTask.Grpc;
 using Microsoft.Azure.WebJobs.Host.Scale;
 using Microsoft.DurableTask.LargePayloadPurge.Abstractions;
 using Newtonsoft.Json;
@@ -362,6 +363,14 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
         public virtual Task<OrchestrationStatusQueryResult> GetOrchestrationStateWithPagination(OrchestrationStatusQueryCondition condition, CancellationToken cancellationToken)
         {
             throw this.GetNotImplementedException(nameof(this.GetOrchestrationStateWithPagination));
+        }
+
+        // A general query client does not guarantee that it returns the actual completion
+        // time or that its continuation can enumerate a growing set of terminal instances.
+        internal virtual Task<(IReadOnlyList<string> InstanceIds, string LastInstanceKey)> ListInstanceIdsAsync(
+            ListInstanceIdsQuery query, CancellationToken cancellationToken)
+        {
+            throw this.GetNotImplementedException("ListInstanceIds");
         }
 
         /// <summary>
