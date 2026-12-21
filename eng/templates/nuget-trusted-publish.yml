@@ -1,0 +1,70 @@
+# Publishes one NuGet package with NuGet trusted publishing instead of an API key.
+# The publish pipeline uses these steps when it is queued with useEsrpNuGet set to true.
+parameters:
+- name: packageId
+  type: string
+- name: dropPath
+  type: string
+  default: '$(System.DefaultWorkingDirectory)/drop'
+- name: esrpServiceConnection
+  type: string
+  default: 'dtfx-internal-esrp-prod'
+- name: esrpKeyVaultName
+  type: string
+  default: 'durable-esrp-akv'
+- name: esrpSignCertName
+  type: string
+  default: 'dts-esrp-cert'
+- name: esrpClientId
+  type: string
+  default: '0b3ed1a4-0727-4a50-b82a-02c2bd9dec89'
+- name: esrpDomainTenantId
+  type: string
+  default: '33e01921-4d64-4f8c-a055-5bdaffd5e33d'
+- name: esrpNuGetOrganization
+  type: string
+  default: 'durabletask'
+- name: esrpNuGetMainPublisher
+  type: string
+  default: 'ESRPRELPACMAN'
+
+steps:
+- pwsh: |
+    $packageId = '${{ parameters.packageId }}'
+    $source = '${{ parameters.dropPath }}'
+    $target = Join-Path '$(Agent.TempDirectory)' "nuget-release/$packageId"
+    New-Item -ItemType Directory -Force -Path $target | Out-Null
+
+    # Require the version to follow the package ID directly so that, for example,
+    # Microsoft.DurableTask.Client does not also pick up Microsoft.DurableTask.Client.Grpc.
+    $pattern = '^' + [regex]::Escape($packageId) + '\.\d+\.\d+\.\d+.*(?<!\.symbols)\.nupkg$'
+    $packages = @(Get-ChildItem -Path $source -Filter '*.nupkg' -File | Where-Object { $_.Name -match $pattern })
+    if ($packages.Count -eq 0) {
+      throw "No $packageId package was found in $source."
+    }
+
+    foreach ($package in $packages) {
+      Copy-Item -Path $package.FullName -Destination $target
+      Write-Host "Staged $($package.Name)"
+    }
+  displayName: 'Stage ${{ parameters.packageId }}'
+
+- task: SFP.release-tasks.custom-build-release-task.EsrpRelease@14
+  displayName: 'Release ${{ parameters.packageId }} to NuGet'
+  inputs:
+    connectedservicename: ${{ parameters.esrpServiceConnection }}
+    usemanagedidentity: true
+    keyvaultname: ${{ parameters.esrpKeyVaultName }}
+    signcertname: ${{ parameters.esrpSignCertName }}
+    clientid: ${{ parameters.esrpClientId }}
+    intent: 'PackageDistribution'
+    contenttype: 'NuGet'
+    organizationname: ${{ parameters.esrpNuGetOrganization }}
+    contentsource: 'Folder'
+    folderlocation: '$(Agent.TempDirectory)/nuget-release/${{ parameters.packageId }}'
+    waitforreleasecompletion: true
+    owners: $(Build.RequestedForEmail)
+    approvers: $(Build.RequestedForEmail)
+    serviceendpointurl: 'https://api.esrp.microsoft.com'
+    mainpublisher: ${{ parameters.esrpNuGetMainPublisher }}
+    domaintenantid: ${{ parameters.esrpDomainTenantId }}

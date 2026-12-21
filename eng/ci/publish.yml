@@ -5,6 +5,14 @@
 trigger: none # only trigger is manual
 pr: none # only trigger is manual
 
+parameters:
+# When true, each package is published with NuGet trusted publishing using
+# eng/templates/nuget-trusted-publish.yml instead of the NuGet API key.
+- name: useEsrpNuGet
+  displayName: 'Publish to NuGet with trusted publishing'
+  type: boolean
+  default: false
+
 resources:
     repositories:
         - repository: 1es
@@ -81,18 +89,23 @@ extends:
             artifactName: drop
             targetPath: $(System.DefaultWorkingDirectory)/drop
         steps:
-        - task: 1ES.PublishNuget@1
-          displayName: 'NuGet push (Microsoft.Azure.WebJobs.Extensions.DurableTask)'
-          inputs:
-            command: push
-            nuGetFeedType: external
-            publishFeedCredentials: 'DurableTask org NuGet API Key'
-            # the packages to push pattern explicitly excludes:
-            # - 'Microsoft.Azure.WebJobs.Extensions.DurableTask.Analyzers'
-            # - 'Microsoft.Azure.WebJobs.Extensions.DurableTask.FunctionsScale'
-            # which could match the same prefix
-            packagesToPush: '$(System.DefaultWorkingDirectory)/drop/Microsoft.Azure.WebJobs.Extensions.DurableTask.*.nupkg;!$(System.DefaultWorkingDirectory)/drop/Microsoft.Azure.WebJobs.Extensions.DurableTask.Analyzers.*.nupkg;!$(System.DefaultWorkingDirectory)/drop/Microsoft.Azure.WebJobs.Extensions.DurableTask.FunctionsScale.*.nupkg;!$(System.DefaultWorkingDirectory)/**/*.symbols.nupkg'
-            packageParentPath: $(System.DefaultWorkingDirectory) # This needs to be set to some prefix of the `packagesToPush` parameter. Apparently it helps with SDL tooling
+        - ${{ if eq(parameters.useEsrpNuGet, true) }}:
+          - template: /eng/templates/nuget-trusted-publish.yml@self
+            parameters:
+              packageId: Microsoft.Azure.WebJobs.Extensions.DurableTask
+        - ${{ else }}:
+          - task: 1ES.PublishNuget@1
+            displayName: 'NuGet push (Microsoft.Azure.WebJobs.Extensions.DurableTask)'
+            inputs:
+              command: push
+              nuGetFeedType: external
+              publishFeedCredentials: 'DurableTask org NuGet API Key'
+              # the packages to push pattern explicitly excludes:
+              # - 'Microsoft.Azure.WebJobs.Extensions.DurableTask.Analyzers'
+              # - 'Microsoft.Azure.WebJobs.Extensions.DurableTask.FunctionsScale'
+              # which could match the same prefix
+              packagesToPush: '$(System.DefaultWorkingDirectory)/drop/Microsoft.Azure.WebJobs.Extensions.DurableTask.*.nupkg;!$(System.DefaultWorkingDirectory)/drop/Microsoft.Azure.WebJobs.Extensions.DurableTask.Analyzers.*.nupkg;!$(System.DefaultWorkingDirectory)/drop/Microsoft.Azure.WebJobs.Extensions.DurableTask.FunctionsScale.*.nupkg;!$(System.DefaultWorkingDirectory)/**/*.symbols.nupkg'
+              packageParentPath: $(System.DefaultWorkingDirectory) # This needs to be set to some prefix of the `packagesToPush` parameter. Apparently it helps with SDL tooling
 
       # NuGet release (Microsoft.Azure.Functions.Worker.Extensions.DurableTask)
       - job: nugetRelease_Worker_Extensions_DurableTask
@@ -108,14 +121,19 @@ extends:
             artifactName: drop
             targetPath: $(System.DefaultWorkingDirectory)/drop
         steps:
-        - task: 1ES.PublishNuget@1
-          displayName: 'NuGet push (Microsoft.Azure.Functions.Worker.Extensions.DurableTask)'
-          inputs:
-            command: push
-            nuGetFeedType: external
-            publishFeedCredentials: 'DurableTask org NuGet API Key'
-            packagesToPush: '$(System.DefaultWorkingDirectory)/drop/Microsoft.Azure.Functions.Worker.Extensions.DurableTask.*.nupkg;!$(System.DefaultWorkingDirectory)/drop/Microsoft.Azure.Functions.Worker.Extensions.DurableTask.AzureBlobPayloads.*.nupkg;!$(System.DefaultWorkingDirectory)/**/*.symbols.nupkg'
-            packageParentPath: $(System.DefaultWorkingDirectory) # This needs to be set to some prefix of the `packagesToPush` parameter.
+        - ${{ if eq(parameters.useEsrpNuGet, true) }}:
+          - template: /eng/templates/nuget-trusted-publish.yml@self
+            parameters:
+              packageId: Microsoft.Azure.Functions.Worker.Extensions.DurableTask
+        - ${{ else }}:
+          - task: 1ES.PublishNuget@1
+            displayName: 'NuGet push (Microsoft.Azure.Functions.Worker.Extensions.DurableTask)'
+            inputs:
+              command: push
+              nuGetFeedType: external
+              publishFeedCredentials: 'DurableTask org NuGet API Key'
+              packagesToPush: '$(System.DefaultWorkingDirectory)/drop/Microsoft.Azure.Functions.Worker.Extensions.DurableTask.*.nupkg;!$(System.DefaultWorkingDirectory)/drop/Microsoft.Azure.Functions.Worker.Extensions.DurableTask.AzureBlobPayloads.*.nupkg;!$(System.DefaultWorkingDirectory)/**/*.symbols.nupkg'
+              packageParentPath: $(System.DefaultWorkingDirectory) # This needs to be set to some prefix of the `packagesToPush` parameter.
 
       # NuGet release (Microsoft.Azure.Functions.Worker.Extensions.DurableTask.AzureBlobPayloads)
       - job: nugetRelease_Worker_Extensions_DurableTask_AzureBlobPayloads
@@ -131,11 +149,16 @@ extends:
             artifactName: drop
             targetPath: $(System.DefaultWorkingDirectory)/drop
         steps:
-        - task: 1ES.PublishNuget@1
-          displayName: 'NuGet push (Microsoft.Azure.Functions.Worker.Extensions.DurableTask.AzureBlobPayloads)'
-          inputs:
-            command: push
-            nuGetFeedType: external
-            publishFeedCredentials: 'DurableTask org NuGet API Key'
-            packagesToPush: '$(System.DefaultWorkingDirectory)/drop/Microsoft.Azure.Functions.Worker.Extensions.DurableTask.AzureBlobPayloads.*.nupkg;!$(System.DefaultWorkingDirectory)/**/*.symbols.nupkg'
-            packageParentPath: $(System.DefaultWorkingDirectory)
+        - ${{ if eq(parameters.useEsrpNuGet, true) }}:
+          - template: /eng/templates/nuget-trusted-publish.yml@self
+            parameters:
+              packageId: Microsoft.Azure.Functions.Worker.Extensions.DurableTask.AzureBlobPayloads
+        - ${{ else }}:
+          - task: 1ES.PublishNuget@1
+            displayName: 'NuGet push (Microsoft.Azure.Functions.Worker.Extensions.DurableTask.AzureBlobPayloads)'
+            inputs:
+              command: push
+              nuGetFeedType: external
+              publishFeedCredentials: 'DurableTask org NuGet API Key'
+              packagesToPush: '$(System.DefaultWorkingDirectory)/drop/Microsoft.Azure.Functions.Worker.Extensions.DurableTask.AzureBlobPayloads.*.nupkg;!$(System.DefaultWorkingDirectory)/**/*.symbols.nupkg'
+              packageParentPath: $(System.DefaultWorkingDirectory)
