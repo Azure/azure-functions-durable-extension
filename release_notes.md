@@ -15,6 +15,8 @@
 
 ### Breaking Changes
 
+- .NET isolated management URLs now honor `extensions.durableTask.httpSettings.useForwardedHost`. When the setting is omitted or `false`, links use the request's scheme and authority. Apps behind a trusted proxy that rely on forwarded URLs should set it to `true` in `host.json` and use a host extension version that passes the setting to the worker.
+
 ### Dependency Updates
 
 - Updated the required host extension to `3.21.0` in worker `1.24.0`.
