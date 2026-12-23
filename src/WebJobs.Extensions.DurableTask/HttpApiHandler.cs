@@ -188,6 +188,61 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
             return new TemplateMatcher(TemplateParser.Parse($"{AppLeaseMakePrimaryControllerSegment}"), new RouteValueDictionary());
         }
 
+        private static bool TryMatchRoute(
+            TemplateMatcher matcher,
+            string path,
+            string[] strictSegments,
+            RouteValueDictionary routeValues)
+        {
+            if (strictSegments == null)
+            {
+                return matcher.TryMatch(path, routeValues);
+            }
+
+            // TemplateMatcher decodes the values it extracts, so match the already decoded segments directly.
+            // This supports what the routes above use: whole-segment literals and parameters.
+            IList<TemplateSegment> template = matcher.Template.Segments;
+            if (strictSegments.Length > template.Count)
+            {
+                return false;
+            }
+
+            var matchedValues = new RouteValueDictionary(matcher.Defaults);
+            for (int i = 0; i < template.Count; i++)
+            {
+                TemplatePart part = template[i].Parts[0];
+                if (i >= strictSegments.Length)
+                {
+                    if (!part.IsOptional)
+                    {
+                        return false;
+                    }
+                }
+                else if (part.IsLiteral)
+                {
+                    if (!string.Equals(part.Text, strictSegments[i], StringComparison.OrdinalIgnoreCase))
+                    {
+                        return false;
+                    }
+                }
+                else if (strictSegments[i].Length == 0)
+                {
+                    return false;
+                }
+                else
+                {
+                    matchedValues[part.Name] = strictSegments[i];
+                }
+            }
+
+            foreach (KeyValuePair<string, object> value in matchedValues)
+            {
+                routeValues[value.Key] = value.Value;
+            }
+
+            return true;
+        }
+
         internal HttpManagementPayload CreateHttpManagementPayload(
             string instanceId,
             string taskHub,
@@ -293,21 +348,28 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
         {
             try
             {
-                string basePath;
-                if (this.localHttpListener.IsListening
-                    && request.RequestUri.IsLoopback
-                    && request.RequestUri.Port == this.localHttpListener.InternalRpcUri.Port)
+                string path = null;
+                if (!request.Options.TryGetValue(LocalHttpListener.StrictPathSegmentsKey, out string[] strictSegments))
                 {
-                    basePath = this.localHttpListener.InternalRpcUri.AbsolutePath;
-                }
-                else
-                {
-                    basePath = this.GetWebhookUri().AbsolutePath;
+                    string basePath;
+                    if (this.localHttpListener.IsListening
+                        && request.RequestUri.IsLoopback
+                        && request.RequestUri.Port == this.localHttpListener.InternalRpcUri.Port)
+                    {
+                        basePath = this.localHttpListener.InternalRpcUri.AbsolutePath;
+                    }
+                    else
+                    {
+                        basePath = this.GetWebhookUri().AbsolutePath;
+                    }
+
+                    // This is one of several decodes applied to the path. Released SDKs encode values to match,
+                    // so changing it would break them. New SDKs should use the strict local RPC endpoint.
+                    path = "/" + WebUtility.UrlDecode(request.RequestUri.AbsolutePath).Substring(basePath.Length).Trim('/');
                 }
 
-                string path = "/" + WebUtility.UrlDecode(request.RequestUri.AbsolutePath).Substring(basePath.Length).Trim('/');
                 var routeValues = new RouteValueDictionary();
-                if (StartOrchestrationRoute.TryMatch(path, routeValues))
+                if (TryMatchRoute(StartOrchestrationRoute, path, strictSegments, routeValues))
                 {
                     string functionName = (string)routeValues[FunctionNameRouteParameter];
                     string instanceId = (string)routeValues[InstanceIdRouteParameter];
@@ -321,7 +383,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
                     }
                 }
 
-                if (EntityRoute.TryMatch(path, routeValues))
+                if (TryMatchRoute(EntityRoute, path, strictSegments, routeValues))
                 {
                     try
                     {
@@ -356,7 +418,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
                     }
                 }
 
-                if (InstancesRoute.TryMatch(path, routeValues))
+                if (TryMatchRoute(InstancesRoute, path, strictSegments, routeValues))
                 {
                     routeValues.TryGetValue(InstanceIdRouteParameter, out object instanceIdValue);
                     routeValues.TryGetValue(OperationRouteParameter, out object operationValue);
@@ -427,7 +489,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
                     }
                 }
 
-                if (InstanceRaiseEventRoute.TryMatch(path, routeValues))
+                if (TryMatchRoute(InstanceRaiseEventRoute, path, strictSegments, routeValues))
                 {
                     string instanceId = (string)routeValues[InstanceIdRouteParameter];
                     string eventName = (string)routeValues[EventNameRouteParameter];
@@ -441,7 +503,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
                     }
                 }
 
-                if (AppLeaseMakePrimaryRoute.TryMatch(path, routeValues))
+                if (TryMatchRoute(AppLeaseMakePrimaryRoute, path, strictSegments, routeValues))
                 {
                     return await this.HandleMakePrimaryRequestAsync(request);
                 }
@@ -1533,6 +1595,13 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
             // The app owner explicitly disabled the local RPC endpoint
             rpcBaseUrl = null;
             return false;
+        }
+
+        internal bool TryGetStrictRpcBaseUrl(out Uri strictRpcBaseUrl)
+        {
+            bool isAvailable = this.localHttpListener.IsListening && this.durableTaskOptions.LocalRpcEndpointEnabled != false;
+            strictRpcBaseUrl = isAvailable ? this.localHttpListener.StrictRpcUri : null;
+            return isAvailable;
         }
 
         internal async Task StartLocalHttpServerAsync()

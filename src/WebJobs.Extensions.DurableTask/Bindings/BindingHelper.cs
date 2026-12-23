@@ -74,6 +74,11 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
                 payload.RpcBaseUrl = rpcBaseUrl.OriginalString;
             }
 
+            if (this.config.HttpApiHandler.TryGetStrictRpcBaseUrl(out Uri strictRpcBaseUrl))
+            {
+                payload.StrictRpcBaseUrl = strictRpcBaseUrl.AbsoluteUri;
+            }
+
             return JsonConvert.SerializeObject(payload);
         }
 
@@ -142,6 +147,14 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
             /// </summary>
             [JsonProperty("rpcBaseUrl")]
             public string? RpcBaseUrl { get; set; }
+
+            /// <summary>
+            /// The local HTTP RPC endpoint that decodes each path segment exactly once. SDKs that find this field
+            /// should percent-encode each path value once and use this URL instead of <see cref="RpcBaseUrl"/>.
+            /// It is omitted when the local HTTP listener isn't running, including for gRPC-based SDKs.
+            /// </summary>
+            [JsonProperty("strictRpcBaseUrl", NullValueHandling = NullValueHandling.Ignore)]
+            public string? StrictRpcBaseUrl { get; set; }
 
             /// <summary>
             /// The base URL of the Azure Functions host, used in the out-of-proc model.

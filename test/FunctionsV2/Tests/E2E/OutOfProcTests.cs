@@ -307,10 +307,12 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
                     Assert.True(rpcBaseUri.IsLoopback);
                     Assert.Equal("http", rpcBaseUri.Scheme);
                     Assert.Equal("/durabletask/", rpcBaseUri.AbsolutePath);
+                    Assert.Equal(new Uri(rpcBaseUri, "/durabletask-strict/").AbsoluteUri, (string)outerJson["strictRpcBaseUrl"]);
                 }
                 else
                 {
                     Assert.Equal(JTokenType.Null, rpcBaseUrl.Type);
+                    Assert.False(outerJson.ContainsKey("strictRpcBaseUrl"));
                 }
             }
         }

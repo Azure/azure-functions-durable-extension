@@ -26,6 +26,8 @@
 
 ### New Features
 
+- Added an opt-in local HTTP RPC endpoint that decodes each path segment exactly once, advertised to SDKs as `strictRpcBaseUrl` in the durable client binding payload. The existing `rpcBaseUrl` endpoint is unchanged. (#3620)
+
 ### Bug Fixes
 
 ### Breaking Changes
