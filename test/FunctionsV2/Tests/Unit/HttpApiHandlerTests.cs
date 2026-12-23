@@ -2480,6 +2480,142 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
             provider.Verify(p => p.MakeCurrentAppPrimaryAsync(), Times.Once);
         }
 
+        [Theory]
+        [InlineData("a b")]
+        [InlineData("a+b")]
+        [InlineData("a%20b")]
+        [InlineData("a%2Bb")]
+        [InlineData("a%2Fb")]
+        [InlineData("%2E%2E")]
+        [InlineData("100%")]
+        [InlineData("guid:0")]
+        [InlineData("a/b")]
+        [InlineData("x/raiseEvent")]
+        [InlineData("caf\u00e9")]
+        [Trait("Category", PlatformSpecificHelpers.TestCategory)]
+        public async Task StrictLocalRpc_DecodesEachPathSegmentOnce(string value)
+        {
+            string encoded = Uri.EscapeDataString(value);
+            var client = new Mock<IDurableClient>();
+            client
+                .Setup(x => x.GetStatusAsync(value, It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<bool>()))
+                .ReturnsAsync(new DurableOrchestrationStatus { InstanceId = value, RuntimeStatus = OrchestrationRuntimeStatus.Running });
+            using var handler = new ExtendedHttpApiHandler(client.Object);
+            using var httpClient = new HttpClient();
+            await handler.StartLocalHttpServerAsync();
+            try
+            {
+                Assert.True(handler.TryGetStrictRpcBaseUrl(out Uri baseUri));
+
+                var statusUri = new Uri(baseUri, $"instances/{encoded}?showInput=false");
+                using HttpResponseMessage status = await httpClient.GetAsync(statusUri);
+                Assert.Equal(HttpStatusCode.Accepted, status.StatusCode);
+                Assert.Equal(statusUri.AbsoluteUri, status.Headers.Location.AbsoluteUri);
+
+                await httpClient.PostAsync(new Uri(baseUri, $"instances/{encoded}/terminate?reason=r"), null);
+                client.Verify(x => x.TerminateAsync(value, "r"), Times.Once);
+
+                await httpClient.PostAsync(
+                    new Uri(baseUri, $"instances/{encoded}/raiseEvent/{encoded}"),
+                    new StringContent("{}", Encoding.UTF8, "application/json"));
+                client.Verify(x => x.RaiseEventAsync(value, value, It.IsAny<object>()), Times.Once);
+
+                await httpClient.GetAsync(new Uri(baseUri, $"entities/counter/{encoded}"));
+                client.Verify(
+                    x => x.ReadEntityStateAsync<JToken>(new EntityId("counter", value), It.IsAny<string>(), It.IsAny<string>()),
+                    Times.Once);
+            }
+            finally
+            {
+                await handler.StopLocalHttpServerAsync();
+            }
+        }
+
+        [Theory]
+        [InlineData("a%2520b", "a b")]
+        [InlineData("a%2Bb", "a b")]
+        [InlineData("a+b", "a b")]
+        [InlineData("guid%25253A0", "guid:0")]
+        [InlineData("a%25252Bb", "a+b")]
+        [InlineData("a%25252520b", "a%20b")]
+        [InlineData("a%252Bb", "a+b")]
+        [InlineData("a%25252520b%252B", "a%20b+")]
+        [Trait("Category", PlatformSpecificHelpers.TestCategory)]
+        public async Task LegacyLocalRpc_PreservesDecodingThatReleasedSdksRelyOn(string encoded, string expected)
+        {
+            var client = new Mock<IDurableClient>();
+            client
+                .Setup(x => x.GetStatusAsync(expected, It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<bool>()))
+                .ReturnsAsync(new DurableOrchestrationStatus { InstanceId = expected, RuntimeStatus = OrchestrationRuntimeStatus.Running });
+            using var handler = new ExtendedHttpApiHandler(client.Object);
+            using var httpClient = new HttpClient();
+            await handler.StartLocalHttpServerAsync();
+            try
+            {
+                Assert.True(handler.TryGetRpcBaseUrl(out Uri baseUri));
+                await httpClient.PostAsync(new Uri(baseUri, $"instances/{encoded}/terminate?reason=r"), null);
+                client.Verify(x => x.TerminateAsync(expected, "r"), Times.Once);
+            }
+            finally
+            {
+                await handler.StopLocalHttpServerAsync();
+            }
+        }
+
+        [Theory]
+        [InlineData("GET", "instances//terminate")]
+        [InlineData("POST", "instances/a/terminate/extra")]
+        [InlineData("POST", "instances/a/raiseEvent")]
+        [InlineData("POST", "orchestrators")]
+        [InlineData("GET", "unknown/a")]
+        [Trait("Category", PlatformSpecificHelpers.TestCategory)]
+        public async Task StrictLocalRpc_RejectsUnmatchedRoutes(string method, string path)
+        {
+            var client = new Mock<IDurableClient>();
+            using var handler = new ExtendedHttpApiHandler(client.Object);
+            using var httpClient = new HttpClient();
+            await handler.StartLocalHttpServerAsync();
+            try
+            {
+                Assert.True(handler.TryGetStrictRpcBaseUrl(out Uri baseUri));
+                using var request = new HttpRequestMessage(new HttpMethod(method), new Uri(baseUri, path));
+                using HttpResponseMessage response = await httpClient.SendAsync(request);
+                Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+                Assert.Empty(client.Invocations);
+            }
+            finally
+            {
+                await handler.StopLocalHttpServerAsync();
+            }
+        }
+
+        [Fact]
+        [Trait("Category", PlatformSpecificHelpers.TestCategory)]
+        public async Task ClientPayload_AdvertisesStrictRpcOnlyWhileListening()
+        {
+            using DurableTaskExtension extension = GetTestExtension();
+            var client = new Mock<IDurableOrchestrationClient>();
+            JObject GetPayload() => JObject.Parse(
+                new BindingHelper(extension).DurableOrchestrationClientToString(client.Object, new DurableClientAttribute()));
+
+            Assert.False(GetPayload().ContainsKey("strictRpcBaseUrl"));
+
+            await extension.HttpApiHandler.StartLocalHttpServerAsync();
+            try
+            {
+                JObject payload = GetPayload();
+                Assert.Equal(
+                    new Uri(new Uri((string)payload["rpcBaseUrl"]), "/durabletask-strict/").AbsoluteUri,
+                    (string)payload["strictRpcBaseUrl"]);
+            }
+            finally
+            {
+                await extension.HttpApiHandler.StopLocalHttpServerAsync();
+            }
+
+            Assert.False(GetPayload().ContainsKey("strictRpcBaseUrl"));
+        }
+
         private static (HttpApiHandler Handler, Mock<DurabilityProvider> Provider) CreateMakePrimaryHandler(
             bool useAppLease)
         {

@@ -24,6 +24,12 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
 {
     internal class LocalHttpListener : IDisposable
     {
+        // Set only on requests to the strict endpoint. Each segment has been decoded exactly once.
+        internal static readonly HttpRequestOptionsKey<string[]> StrictPathSegmentsKey =
+            new HttpRequestOptionsKey<string[]>("DurableTask.StrictPathSegments");
+
+        private const string StrictRpcBasePath = "/durabletask-strict/";
+
         private const int DefaultPort = 17071;
 
         // Pick a large, fixed range of ports that are going to be valid in all environment.
@@ -65,6 +71,15 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
         }
 
         public Uri InternalRpcUri { get; private set; }
+
+        /// <summary>
+        /// Gets the base address of the endpoint that decodes each path segment exactly once.
+        /// </summary>
+        /// <remarks>
+        /// <see cref="InternalRpcUri"/> decodes paths several times. Released SDKs compensate by over-encoding,
+        /// so that behavior can't be corrected in place.
+        /// </remarks>
+        public Uri StrictRpcUri => new Uri(this.InternalRpcUri, StrictRpcBasePath);
 
         public bool IsListening { get; private set; }
 
@@ -199,7 +214,26 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
 
         private static HttpRequestMessage GetRequest(HttpContext context)
         {
-            return new HttpRequestMessageFeature(context).HttpRequestMessage;
+            HttpRequestMessage request = new HttpRequestMessageFeature(context).HttpRequestMessage;
+
+            // Kestrel and HttpRequestMessageFeature have already decoded and normalized the path by this point,
+            // so the strict endpoint has to work from the original request target.
+            string rawTarget = context.Features.Get<IHttpRequestFeature>().RawTarget;
+            if (rawTarget.StartsWith(StrictRpcBasePath, StringComparison.Ordinal))
+            {
+                string rawPath = rawTarget.Split('?', 2)[0];
+                string[] segments = rawPath.Substring(StrictRpcBasePath.Length)
+                    .Trim('/')
+                    .Split('/')
+                    .Select(Uri.UnescapeDataString)
+                    .ToArray();
+                request.Options.Set(StrictPathSegmentsKey, segments);
+
+                // Status responses return the request URI in the Location header.
+                request.RequestUri = new Uri(request.RequestUri.GetLeftPart(UriPartial.Authority) + rawTarget);
+            }
+
+            return request;
         }
 
         // Copied from https://github.com/aspnet/Proxy/blob/148a5ea41393ef9e1ac319eef61dc3593a370c92/src/Microsoft.AspNetCore.Proxy/ProxyAdvancedExtensions.cs#L172-L196

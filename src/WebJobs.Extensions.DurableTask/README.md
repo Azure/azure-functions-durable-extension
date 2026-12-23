@@ -21,6 +21,17 @@ The extension implements `IExtensionConfigProvider` to integrate with the Azure 
 
 `HttpApiHandler` exposes REST endpoints for starting orchestrations, querying instance status, raising events, managing instance lifecycle (terminate, suspend, resume, etc.), and interacting with entities. The Azure Functions host routes webhook traffic into `DurableTaskExtension`, which delegates to `HttpApiHandler.HandleRequestAsync`.
 
+### Local HTTP RPC endpoints
+
+SDKs that don't use gRPC call the same API through a loopback listener (`LocalHttpListener`). The durable client binding payload advertises two base URLs for it:
+
+| Field | Path decoding |
+|---|---|
+| `rpcBaseUrl` | Decodes the path several times and treats `+` as a space. Released SDKs encode values to match, so this behavior must not change. |
+| `strictRpcBaseUrl` | Splits the path into segments, then decodes each one exactly once. `+` is literal and `%2F` is part of the value. |
+
+When `strictRpcBaseUrl` is present, SDKs should percent-encode each path value once and use it. When it is absent, the host is older or the listener isn't running, so they should fall back to their existing behavior. SDKs should still reject `.` and `..` as path values, because URL parsers collapse them before the request is sent. Public webhook and management URLs are not affected.
+
 ## Relationship with DurableTask.Core (DTFx)
 
 This extension is a **hosting layer on top of the [Durable Task Framework](https://github.com/Azure/durabletask)** (DTFx, `Microsoft.Azure.DurableTask.Core`). DTFx owns the orchestration state machine, replay engine, and work-item scheduling. This extension builds on top of it to provide the Azure Functions binding model, HTTP management API, gRPC sidecar for out-of-process workers, entity programming model, and telemetry integration.
