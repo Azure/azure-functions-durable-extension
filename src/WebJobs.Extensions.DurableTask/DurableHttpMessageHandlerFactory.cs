@@ -32,7 +32,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
                 this.httpClientHandler = new HttpClientHandler
                 {
                     AllowAutoRedirect = !this.IsAutoRedirectDisabled,
-                    UseCookies = httpSettings?.DisableAutomaticCookies != true,
+                    UseCookies = httpSettings?.AllowAutomaticCookies ?? true,
                 };
             }
 

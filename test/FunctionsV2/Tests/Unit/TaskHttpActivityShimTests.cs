@@ -32,15 +32,15 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
         [Theory]
         [Trait("Category", PlatformSpecificHelpers.TestCategory)]
         [InlineData(null, true)]
-        [InlineData(false, true)]
-        [InlineData(true, false)]
-        public void BuiltInHandlerHonorsHostCookieSetting(bool? disableAutomaticCookies, bool useCookies)
+        [InlineData(true, true)]
+        [InlineData(false, false)]
+        public void BuiltInHandlerHonorsHostCookieSetting(bool? allowAutomaticCookies, bool useCookies)
         {
             var configuration = new Dictionary<string, string>();
-            if (disableAutomaticCookies.HasValue)
+            if (allowAutomaticCookies.HasValue)
             {
-                configuration["AzureWebJobs:extensions:durableTask:httpSettings:disableAutomaticCookies"] =
-                    disableAutomaticCookies.Value.ToString();
+                configuration["AzureWebJobs:extensions:durableTask:httpSettings:allowAutomaticCookies"] =
+                    allowAutomaticCookies.Value.ToString();
             }
 
             using IHost host = new HostBuilder()
@@ -61,7 +61,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
             const string responseCookie = "server=response; Path=/";
             var durableOptions = new DurableTaskOptions
             {
-                HttpSettings = new HttpOptions { DisableAutomaticCookies = true },
+                HttpSettings = new HttpOptions { AllowAutomaticCookies = false },
             };
             var handlerFactory = new DurableHttpMessageHandlerFactory(new OptionsWrapper<DurableTaskOptions>(durableOptions));
             var handler = Assert.IsType<HttpClientHandler>(handlerFactory.CreateHttpMessageHandler());
