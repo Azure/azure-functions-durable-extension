@@ -74,10 +74,20 @@ public class ExternalEventTests
     public async Task RaiseEvent_ReservedInstanceId_ReturnsBadRequest()
     {
         string instanceId = $"@{Guid.NewGuid():N}";
-        using var client = new HttpClient();
-        using HttpResponseMessage response = await client.PostAsJsonAsync(
-            $"{Constants.FunctionsHostUrl}/runtime/webhooks/durabletask/instances/{Uri.EscapeDataString(instanceId)}/raiseEvent/Approval", true);
+        using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
+        using var request = new HttpRequestMessage(HttpMethod.Post,
+            $"{Constants.FunctionsHostUrl}/runtime/webhooks/durabletask/instances/{Uri.EscapeDataString(instanceId)}/raiseEvent/Approval")
+        {
+            Content = JsonContent.Create(true),
+        };
 
+        string? systemKey = Environment.GetEnvironmentVariable("E2E_TEST_DURABLE_SYSTEM_KEY");
+        if (!Constants.FunctionsHostUrl.Contains("localhost") && !string.IsNullOrWhiteSpace(systemKey))
+        {
+            request.Headers.Add("x-functions-key", systemKey);
+        }
+
+        using HttpResponseMessage response = await client.SendAsync(request);
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Contains("must not start with @", await response.Content.ReadAsStringAsync());
     }
