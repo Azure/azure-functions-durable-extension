@@ -1209,6 +1209,11 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
             string instanceId,
             string eventName)
         {
+            if (DurableClient.IsReservedInstanceId(instanceId))
+            {
+                return request.CreateErrorResponse(HttpStatusCode.BadRequest, DurableClient.ReservedInstanceIdMessage);
+            }
+
             IDurableOrchestrationClient client = this.GetClient(request);
 
             // Log correlation information for client operations

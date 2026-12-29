@@ -30,6 +30,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
 #pragma warning restore 618
     {
         internal const string SourceInstanceIdTag = "MS_DurableFunctions_SourceInstanceId";
+        internal const string ReservedInstanceIdMessage = "Orchestration instance IDs must not start with @.";
 
         private const int MaxInstanceIdLength = 256;
 
@@ -217,15 +218,26 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
             return c == '/' || c == '\\' || c == '?' || c == '#' || char.IsControl(c);
         }
 
-        /// <inheritdoc />
-        [System.Diagnostics.CodeAnalysis.SuppressMessage("Microsoft.Design", "CA1030:UseEventsWhereAppropriate", Justification = "This method does not work with the .NET Framework event model.")]
-        Task IDurableOrchestrationClient.RaiseEventAsync(string instanceId, string eventName, object eventData)
+        internal static bool IsReservedInstanceId(string instanceId) => instanceId != null && instanceId.StartsWith('@');
+
+        private static void ValidateRaiseEventArguments(string instanceId, string eventName)
         {
             if (string.IsNullOrEmpty(eventName))
             {
                 throw new ArgumentNullException(nameof(eventName));
             }
 
+            if (IsReservedInstanceId(instanceId))
+            {
+                throw new ArgumentException(ReservedInstanceIdMessage, nameof(instanceId));
+            }
+        }
+
+        /// <inheritdoc />
+        [System.Diagnostics.CodeAnalysis.SuppressMessage("Microsoft.Design", "CA1030:UseEventsWhereAppropriate", Justification = "This method does not work with the .NET Framework event model.")]
+        Task IDurableOrchestrationClient.RaiseEventAsync(string instanceId, string eventName, object eventData)
+        {
+            ValidateRaiseEventArguments(instanceId, eventName);
             return this.RaiseEventInternalAsync(this.client, this.TaskHubName, instanceId, eventName, eventData, this.CheckStatusBeforeRaiseEvent);
         }
 
@@ -238,10 +250,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
                 throw new ArgumentNullException(nameof(taskHubName));
             }
 
-            if (string.IsNullOrEmpty(eventName))
-            {
-                throw new ArgumentNullException(nameof(eventName));
-            }
+            ValidateRaiseEventArguments(instanceId, eventName);
 
             if (string.IsNullOrEmpty(connectionName))
             {
@@ -1333,7 +1342,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
 
             if (newInstanceId.StartsWith("@"))
             {
-                throw new ArgumentException("Orchestration instance IDs must not start with @.", nameof(newInstanceId));
+                throw new ArgumentException(ReservedInstanceIdMessage, nameof(newInstanceId));
             }
 
             if (newInstanceId.Any(IsInvalidCharacter))

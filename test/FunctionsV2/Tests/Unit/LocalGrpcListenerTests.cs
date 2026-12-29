@@ -97,6 +97,25 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
             this.AssertWarning(ErrorMessage, "GetInstance", nameof(InvalidOperationException));
         }
 
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        [Trait("Category", PlatformSpecificHelpers.TestCategory)]
+        public async Task TestGrpcListener_RaiseEventRejectsReservedInstanceId(bool throwStatusExceptions)
+        {
+            var serviceClient = new Mock<IOrchestrationServiceClient>();
+            var request = new P.RaiseEventRequest { InstanceId = $"@{Guid.NewGuid():N}", Name = "Approval", Input = "true" };
+
+            RpcException exception = await this.InvokeFailingRpcAsync(
+                "RaiseEventReservedInstanceId",
+                CreateDurabilityProvider(new Mock<IOrchestrationService>().Object, serviceClient.Object),
+                client => client.RaiseEventAsync(request).ResponseAsync,
+                extension => extension.Options.ThrowStatusExceptionsOnRaiseEvent = throwStatusExceptions);
+
+            Assert.Equal(StatusCode.InvalidArgument, exception.StatusCode);
+            serviceClient.VerifyNoOtherCalls();
+        }
+
         [Fact]
         [Trait("Category", PlatformSpecificHelpers.TestCategory)]
         public async Task TestGrpcListener_GetInstanceIncludesParentInstanceId()

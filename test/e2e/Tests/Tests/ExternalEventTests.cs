@@ -2,6 +2,7 @@
 // Licensed under the MIT License. See License.txt in the project root for license information.
 
 using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json;
 using Xunit;
 using Xunit.Abstractions;
@@ -67,6 +68,18 @@ public class ExternalEventTests
             // In other languages, it is the symptom error
             Assert.Contains(fixture.functionLanguageLocalizer.GetLocalizedStringValue("ExternalEvent.CompletedInstance.ErrorMessage", instanceId), responseContent);
         }
+    }
+
+    [Fact]
+    public async Task RaiseEvent_ReservedInstanceId_ReturnsBadRequest()
+    {
+        string instanceId = $"@{Guid.NewGuid():N}";
+        using var client = new HttpClient();
+        using HttpResponseMessage response = await client.PostAsJsonAsync(
+            $"{Constants.FunctionsHostUrl}/runtime/webhooks/durabletask/instances/{Uri.EscapeDataString(instanceId)}/raiseEvent/Approval", true);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("must not start with @", await response.Content.ReadAsStringAsync());
     }
 
     // Test that sending an event to a not-exist InstanceId will throw an NotFoundRpc Exception.
