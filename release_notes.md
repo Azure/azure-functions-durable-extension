@@ -26,6 +26,8 @@
 
 ### New Features
 
+- Set `extensions.durableTask.httpSettings.disableAutomaticCookies` to `true` in `host.json` to stop the built-in Durable HTTP handler from storing and reusing response cookies. The default (`false`) preserves existing behavior. Explicit `Cookie` headers and returned `Set-Cookie` headers still work; apps that opt in and depend on downstream session or affinity cookies must manage them explicitly. Custom HTTP handlers are unaffected.
+
 ### Bug Fixes
 
 ### Breaking Changes
