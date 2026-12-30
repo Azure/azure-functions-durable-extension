@@ -9,13 +9,13 @@ using Xunit.Abstractions;
 
 namespace Microsoft.Azure.Durable.Tests.DotnetIsolatedE2E;
 
-[Collection(Constants.FunctionAppCollectionName)]
+[Collection(ExternalEventCollection.Name)]
 public class ExternalEventTests
 {
-    private readonly FunctionAppFixture fixture;
+    private readonly ExternalEventFixture fixture;
     private readonly ITestOutputHelper output;
 
-    public ExternalEventTests(FunctionAppFixture fixture, ITestOutputHelper testOutputHelper)
+    public ExternalEventTests(ExternalEventFixture fixture, ITestOutputHelper testOutputHelper)
     {
         this.fixture = fixture;
         this.fixture.TestLogs.UseTestLogger(testOutputHelper);

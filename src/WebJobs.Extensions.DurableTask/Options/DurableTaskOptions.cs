@@ -249,6 +249,18 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
         public bool? ThrowStatusExceptionsOnRaiseEvent { get; set; } = null;
 
         /// <summary>
+        /// Gets or sets whether the built-in HTTP orchestration starter and the HTTP, gRPC, and
+        /// <see cref="IDurableOrchestrationClient"/> RaiseEvent APIs reject instance IDs starting with <c>@</c>.
+        /// The default is <c>false</c> for backward compatibility.
+        /// </summary>
+        /// <remarks>
+        /// Enabling this check is recommended because the <c>@</c> prefix is reserved for entities.
+        /// Before enabling it, let affected orchestrations finish or migrate them to new IDs and redirect
+        /// event senders. Existing SDK, <c>StartNewAsync</c>, and restart validation is unchanged.
+        /// </remarks>
+        public bool ValidateReservedInstanceIds { get; set; } = false;
+
+        /// <summary>
         /// If true, takes a lease on the task hub container, allowing for only one app to process messages in a task hub at a time.
         /// </summary>
         public bool UseAppLease { get; set; } = true;
@@ -391,6 +403,9 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
             }
         }
 
+        internal bool ShouldRejectReservedInstanceId(string instanceId)
+            => this.ValidateReservedInstanceIds && instanceId != null && instanceId.StartsWith('@');
+
         internal void ValidateHubNameForSlot()
         {
             if (IsInNonProductionSlot() && this.IsDefaultHubName())
@@ -440,6 +455,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
                 { nameof(this.UseGracefulShutdown), this.UseGracefulShutdown },
                 { nameof(this.RollbackEntityOperationsOnExceptions), this.RollbackEntityOperationsOnExceptions },
                 { nameof(this.ThrowStatusExceptionsOnRaiseEvent), this.ThrowStatusExceptionsOnRaiseEvent },
+                { nameof(this.ValidateReservedInstanceIds), this.ValidateReservedInstanceIds },
                 { nameof(this.UseAppLease), this.UseAppLease },
                 { nameof(this.StoreInputsInOrchestrationHistory), this.StoreInputsInOrchestrationHistory },
                 { nameof(this.LocalRpcEndpointEnabled), this.LocalRpcEndpointEnabled },

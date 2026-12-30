@@ -2265,6 +2265,39 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
         }
 
         [Theory]
+        [InlineData(null, HttpStatusCode.Accepted)]
+        [InlineData(false, HttpStatusCode.Accepted)]
+        [InlineData(true, HttpStatusCode.BadRequest)]
+        [Trait("Category", PlatformSpecificHelpers.TestCategory)]
+        public async Task StartAndRaiseEvent_ReservedInstanceId_RequiresOptIn(bool? validate, HttpStatusCode expectedStatus)
+        {
+            var options = new DurableTaskOptions
+            {
+                WebhookUriProviderOverride = () => new Uri(TestConstants.NotificationUrlBase),
+                ThrowStatusExceptionsOnRaiseEvent = false,
+            };
+            if (validate.HasValue)
+            {
+                options.ValidateReservedInstanceIds = validate.Value;
+            }
+
+            using var extension = TestDurableTaskExtension.CreateWithMockProvider(options);
+            using var handler = new HttpApiHandler(extension, NullLogger.Instance);
+            string id = Uri.EscapeDataString($"@{Guid.NewGuid():N}");
+            using var start = new HttpRequestMessage(HttpMethod.Post, $"{TestConstants.NotificationUrlBase}/orchestrators/Approval/{id}");
+            using var raise = new HttpRequestMessage(HttpMethod.Post, $"{TestConstants.NotificationUrlBase}/instances/{id}/raiseEvent/Approval")
+            {
+                Content = new StringContent("true", Encoding.UTF8, "application/json"),
+            };
+
+            using HttpResponseMessage startResponse = await handler.HandleRequestAsync(start, CancellationToken.None);
+            using HttpResponseMessage raiseResponse = await handler.HandleRequestAsync(raise, CancellationToken.None);
+
+            Assert.Equal(expectedStatus, startResponse.StatusCode);
+            Assert.Equal(expectedStatus, raiseResponse.StatusCode);
+        }
+
+        [Theory]
         [InlineData(null, null, null)] // No default, no query parameter
         [InlineData("4.0", null, "4.0")] // Default version used when no query parameter
         [InlineData("4.0", "5.2", "5.2")] // Query parameter overrides default

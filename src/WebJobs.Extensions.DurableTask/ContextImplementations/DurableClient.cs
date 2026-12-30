@@ -218,16 +218,14 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
             return c == '/' || c == '\\' || c == '?' || c == '#' || char.IsControl(c);
         }
 
-        internal static bool IsReservedInstanceId(string instanceId) => instanceId != null && instanceId.StartsWith('@');
-
-        private static void ValidateRaiseEventArguments(string instanceId, string eventName)
+        private void ValidateRaiseEventArguments(string instanceId, string eventName)
         {
             if (string.IsNullOrEmpty(eventName))
             {
                 throw new ArgumentNullException(nameof(eventName));
             }
 
-            if (IsReservedInstanceId(instanceId))
+            if (this.durableTaskOptions.ShouldRejectReservedInstanceId(instanceId))
             {
                 throw new ArgumentException(ReservedInstanceIdMessage, nameof(instanceId));
             }
@@ -237,7 +235,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
         [System.Diagnostics.CodeAnalysis.SuppressMessage("Microsoft.Design", "CA1030:UseEventsWhereAppropriate", Justification = "This method does not work with the .NET Framework event model.")]
         Task IDurableOrchestrationClient.RaiseEventAsync(string instanceId, string eventName, object eventData)
         {
-            ValidateRaiseEventArguments(instanceId, eventName);
+            this.ValidateRaiseEventArguments(instanceId, eventName);
             return this.RaiseEventInternalAsync(this.client, this.TaskHubName, instanceId, eventName, eventData, this.CheckStatusBeforeRaiseEvent);
         }
 
@@ -250,7 +248,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
                 throw new ArgumentNullException(nameof(taskHubName));
             }
 
-            ValidateRaiseEventArguments(instanceId, eventName);
+            this.ValidateRaiseEventArguments(instanceId, eventName);
 
             if (string.IsNullOrEmpty(connectionName))
             {

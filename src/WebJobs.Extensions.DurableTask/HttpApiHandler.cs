@@ -982,7 +982,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
                 {
                     durableClient.ThrowIfOrchestratorFunctionIsDisabled(functionName);
 
-                    if (DurableClient.IsReservedInstanceId(id))
+                    if (this.durableTaskOptions.ShouldRejectReservedInstanceId(id))
                     {
                         return request.CreateErrorResponse(HttpStatusCode.BadRequest, DurableClient.ReservedInstanceIdMessage);
                     }
@@ -1214,7 +1214,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
             string instanceId,
             string eventName)
         {
-            if (DurableClient.IsReservedInstanceId(instanceId))
+            if (this.durableTaskOptions.ShouldRejectReservedInstanceId(instanceId))
             {
                 return request.CreateErrorResponse(HttpStatusCode.BadRequest, DurableClient.ReservedInstanceIdMessage);
             }

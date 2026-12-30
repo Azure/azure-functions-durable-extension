@@ -110,10 +110,29 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
                 "RaiseEventReservedInstanceId",
                 CreateDurabilityProvider(new Mock<IOrchestrationService>().Object, serviceClient.Object),
                 client => client.RaiseEventAsync(request).ResponseAsync,
-                extension => extension.Options.ThrowStatusExceptionsOnRaiseEvent = throwStatusExceptions);
+                extension =>
+                {
+                    extension.Options.ValidateReservedInstanceIds = true;
+                    extension.Options.ThrowStatusExceptionsOnRaiseEvent = throwStatusExceptions;
+                });
 
             Assert.Equal(StatusCode.InvalidArgument, exception.StatusCode);
             serviceClient.VerifyNoOtherCalls();
+        }
+
+        [Fact]
+        [Trait("Category", PlatformSpecificHelpers.TestCategory)]
+        public async Task TestGrpcListener_RaiseEventChecksStatusForReservedInstanceIdByDefault()
+        {
+            var request = new P.RaiseEventRequest { InstanceId = $"@{Guid.NewGuid():N}", Name = "Approval", Input = "true" };
+
+            RpcException exception = await this.InvokeFailingRpcAsync(
+                "RaiseEventMissingInstance",
+                CreateEmptyGetStateProvider(request.InstanceId),
+                client => client.RaiseEventAsync(request).ResponseAsync,
+                extension => extension.Options.ThrowStatusExceptionsOnRaiseEvent = true);
+
+            Assert.Equal(StatusCode.NotFound, exception.StatusCode);
         }
 
         [Fact]

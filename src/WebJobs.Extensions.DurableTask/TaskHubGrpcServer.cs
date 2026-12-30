@@ -159,7 +159,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
 
         public async override Task<P.RaiseEventResponse> RaiseEvent(P.RaiseEventRequest request, ServerCallContext context)
         {
-            if (DurableClient.IsReservedInstanceId(request.InstanceId))
+            if (this.extension.Options.ShouldRejectReservedInstanceId(request.InstanceId))
             {
                 throw new RpcException(new Status(StatusCode.InvalidArgument, DurableClient.ReservedInstanceIdMessage));
             }
