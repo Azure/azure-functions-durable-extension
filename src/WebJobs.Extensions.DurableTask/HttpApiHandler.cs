@@ -982,6 +982,11 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
                 {
                     durableClient.ThrowIfOrchestratorFunctionIsDisabled(functionName);
 
+                    if (DurableClient.IsReservedInstanceId(id))
+                    {
+                        return request.CreateErrorResponse(HttpStatusCode.BadRequest, DurableClient.ReservedInstanceIdMessage);
+                    }
+
                     var instance = new OrchestrationInstance
                     {
                         InstanceId = id,

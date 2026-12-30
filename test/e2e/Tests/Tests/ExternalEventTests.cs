@@ -71,12 +71,23 @@ public class ExternalEventTests
     }
 
     [Fact]
-    public async Task RaiseEvent_ReservedInstanceId_ReturnsBadRequest()
+    public Task StartOrchestration_ReservedInstanceId_ReturnsBadRequest()
     {
-        string instanceId = $"@{Guid.NewGuid():N}";
+        string instanceId = Uri.EscapeDataString($"@{Guid.NewGuid():N}");
+        return AssertReservedInstanceIdRejectedAsync($"orchestrators/ExternalEventOrchestrator/{instanceId}");
+    }
+
+    [Fact]
+    public Task RaiseEvent_ReservedInstanceId_ReturnsBadRequest()
+    {
+        string instanceId = Uri.EscapeDataString($"@{Guid.NewGuid():N}");
+        return AssertReservedInstanceIdRejectedAsync($"instances/{instanceId}/raiseEvent/Approval");
+    }
+
+    private static async Task AssertReservedInstanceIdRejectedAsync(string path)
+    {
         using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
-        using var request = new HttpRequestMessage(HttpMethod.Post,
-            $"{Constants.FunctionsHostUrl}/runtime/webhooks/durabletask/instances/{Uri.EscapeDataString(instanceId)}/raiseEvent/Approval")
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"{Constants.FunctionsHostUrl}/runtime/webhooks/durabletask/{path}")
         {
             Content = JsonContent.Create(true),
         };

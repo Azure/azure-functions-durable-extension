@@ -32,4 +32,6 @@
 
 ### Breaking Changes
 
+- The built-in HTTP orchestration starter and `RaiseEvent` APIs now reject instance IDs that start with `@`, which are reserved for entities. This also affects events sent to existing orchestrations. Use generated IDs or IDs that do not start with `@`. Before upgrading, let affected workflows finish or plan an application-level migration to new IDs and redirect event senders to them.
+
 ### Dependency Updates
