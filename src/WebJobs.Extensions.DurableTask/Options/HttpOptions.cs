@@ -26,6 +26,13 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
         public bool AllowAutoRedirect { get; set; } = true;
 
         /// <summary>
+        /// Gets or sets a value indicating whether the built-in Durable HTTP handler stores
+        /// and automatically sends cookies from responses. Defaults to true for compatibility.
+        /// Explicit request cookies, response cookie headers, and custom HTTP handlers are not affected.
+        /// </summary>
+        public bool AllowAutomaticCookies { get; set; } = true;
+
+        /// <summary>
         /// Gets or sets a value indicating whether to use forwarded headers for URL construction.
         /// </summary>
         public bool UseForwardedHost { get; set; } = false;

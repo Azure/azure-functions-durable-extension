@@ -20,6 +20,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Primitives;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using Xunit;
@@ -28,6 +29,78 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
 {
     public class TaskHttpActivityShimTests
     {
+        [Theory]
+        [Trait("Category", PlatformSpecificHelpers.TestCategory)]
+        [InlineData(null, true)]
+        [InlineData(true, true)]
+        [InlineData(false, false)]
+        public void BuiltInHandlerHonorsHostCookieSetting(bool? allowAutomaticCookies, bool useCookies)
+        {
+            var configuration = new Dictionary<string, string>();
+            if (allowAutomaticCookies.HasValue)
+            {
+                configuration["AzureWebJobs:extensions:durableTask:httpSettings:allowAutomaticCookies"] =
+                    allowAutomaticCookies.Value.ToString();
+            }
+
+            using IHost host = new HostBuilder()
+                .ConfigureAppConfiguration(config => config.AddInMemoryCollection(configuration))
+                .ConfigureWebJobs(webJobs => webJobs.AddDurableTask())
+                .Build();
+            var handlerFactory = host.Services.GetRequiredService<IDurableHttpMessageHandlerFactory>();
+            using var handler = Assert.IsType<HttpClientHandler>(handlerFactory.CreateHttpMessageHandler());
+
+            Assert.Equal(useCookies, handler.UseCookies);
+        }
+
+        [Fact]
+        [Trait("Category", PlatformSpecificHelpers.TestCategory)]
+        public async Task DisablingAutomaticCookiesPreservesExplicitCookiesAndResponseHeaders()
+        {
+            const string explicitCookie = "caller=explicit";
+            const string responseCookie = "server=response; Path=/";
+            var durableOptions = new DurableTaskOptions
+            {
+                HttpSettings = new HttpOptions { AllowAutomaticCookies = false },
+            };
+            var handlerFactory = new DurableHttpMessageHandlerFactory(new OptionsWrapper<DurableTaskOptions>(durableOptions));
+            var handler = Assert.IsType<HttpClientHandler>(handlerFactory.CreateHttpMessageHandler());
+            handler.UseProxy = false;
+            using HttpClient client = new DurableHttpClientFactory().GetClient(handlerFactory);
+
+            var builder = WebApplication.CreateSlimBuilder();
+            builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0));
+            await using var app = builder.Build();
+            app.Run(context =>
+            {
+                if (context.Request.Path == "/start")
+                {
+                    context.Response.StatusCode = StatusCodes.Status202Accepted;
+                    context.Response.Headers.SetCookie = responseCookie;
+                    context.Response.Headers.Location = "/status";
+                }
+
+                return context.Response.WriteAsync(context.Request.Headers.Cookie.ToString());
+            });
+            using var startupTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await app.StartAsync(startupTimeout.Token);
+
+            var request = new DurableHttpRequest(
+                HttpMethod.Get,
+                new Uri(new Uri(app.Urls.Single()), "/start"),
+                headers: new Dictionary<string, StringValues> { ["Cookie"] = explicitCookie },
+                timeout: TimeSpan.FromSeconds(10));
+            string initialResult = await RunActivityAsync(client, null, request: request);
+            DurableHttpResponse initialResponse = JsonConvert.DeserializeObject<DurableHttpResponse>(initialResult);
+            Assert.Equal(explicitCookie, initialResponse.Content);
+            Assert.Equal(responseCookie, Assert.Single(initialResponse.Headers["Set-Cookie"]));
+
+            DurableHttpRequest poll = DurableOrchestrationContext.CreateLocationPollRequest(request, initialResponse.Headers["Location"]);
+            string pollResult = await RunActivityAsync(client, null, request: poll);
+            DurableHttpResponse pollResponse = JsonConvert.DeserializeObject<DurableHttpResponse>(pollResult);
+            Assert.Equal(explicitCookie, pollResponse.Content);
+        }
+
         [Theory]
         [Trait("Category", PlatformSpecificHelpers.TestCategory)]
         [InlineData(false, false, HttpStatusCode.Found)]
