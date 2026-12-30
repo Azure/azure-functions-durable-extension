@@ -70,30 +70,30 @@ public class ExternalEventTests
         }
     }
 
-    [Fact]
+    [ReservedInstanceIdFact]
     public Task StartOrchestration_ReservedInstanceId_ReturnsBadRequest()
     {
         string instanceId = Uri.EscapeDataString($"@{Guid.NewGuid():N}");
-        return AssertReservedInstanceIdRejectedAsync($"orchestrators/ExternalEventOrchestrator/{instanceId}");
+        return AssertReservedInstanceIdRejectedAsync($"orchestrators/HelloCities/{instanceId}");
     }
 
-    [Fact]
+    [ReservedInstanceIdFact]
     public Task RaiseEvent_ReservedInstanceId_ReturnsBadRequest()
     {
         string instanceId = Uri.EscapeDataString($"@{Guid.NewGuid():N}");
-        return AssertReservedInstanceIdRejectedAsync($"instances/{instanceId}/raiseEvent/Approval");
+        return AssertReservedInstanceIdRejectedAsync($"instances/{instanceId}/raiseEvent/Approval", JsonContent.Create(true));
     }
 
-    private static async Task AssertReservedInstanceIdRejectedAsync(string path)
+    private static async Task AssertReservedInstanceIdRejectedAsync(string path, HttpContent? content = null)
     {
         using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
         using var request = new HttpRequestMessage(HttpMethod.Post, $"{Constants.FunctionsHostUrl}/runtime/webhooks/durabletask/{path}")
         {
-            Content = JsonContent.Create(true),
+            Content = content,
         };
 
         string? systemKey = Environment.GetEnvironmentVariable("E2E_TEST_DURABLE_SYSTEM_KEY");
-        if (!Constants.FunctionsHostUrl.Contains("localhost") && !string.IsNullOrWhiteSpace(systemKey))
+        if (ExternalEventFixture.HasConfiguredHost && !string.IsNullOrWhiteSpace(systemKey))
         {
             request.Headers.Add("x-functions-key", systemKey);
         }
@@ -121,5 +121,17 @@ public class ExternalEventTests
         // In dotnet-isolated, this is the deliberate error text from the RpcException
         // In other languages, it is the symptom error
         Assert.Contains(fixture.functionLanguageLocalizer.GetLocalizedStringValue("ExternalEvent.InvalidInstance.ErrorMessage", testInstanceId), responseContent);
+    }
+
+    private sealed class ReservedInstanceIdFactAttribute : FactAttribute
+    {
+        public ReservedInstanceIdFactAttribute()
+        {
+            const string optIn = "E2E_TEST_ALLOW_EXTERNAL_RESERVED_ID_TESTS";
+            if (ExternalEventFixture.HasConfiguredHost && !string.Equals(Environment.GetEnvironmentVariable(optIn), "true", StringComparison.OrdinalIgnoreCase))
+            {
+                Skip = $"Set {optIn}=true only for a dedicated FunctionAppUrl with reserved instance ID validation enabled.";
+            }
+        }
     }
 }

@@ -15,4 +15,9 @@ public class ExternalEventFixture : FunctionAppFixture
             ["AzureFunctionsJobHost__extensions__durableTask__validateReservedInstanceIds"] = "true",
         };
     }
+
+    internal static bool HasConfiguredHost => Constants.Configuration["FunctionAppUrl"] is not null;
+
+    // xUnit initializes collection fixtures even when every selected test is skipped.
+    public override Task InitializeAsync() => HasConfiguredHost ? Task.CompletedTask : base.InitializeAsync();
 }
