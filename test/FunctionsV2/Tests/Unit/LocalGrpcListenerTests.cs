@@ -97,6 +97,28 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
             this.AssertWarning(ErrorMessage, "GetInstance", nameof(InvalidOperationException));
         }
 
+        [Theory]
+        [InlineData(false, true, StatusCode.NotFound)]
+        [InlineData(true, true, StatusCode.InvalidArgument)]
+        [InlineData(true, false, StatusCode.InvalidArgument)]
+        [Trait("Category", PlatformSpecificHelpers.TestCategory)]
+        public async Task TestGrpcListener_RaiseEventReservedInstanceId(bool validate, bool throwStatusExceptions, StatusCode expected)
+        {
+            var request = new P.RaiseEventRequest { InstanceId = $"@{Guid.NewGuid():N}", Name = "Approval", Input = "true" };
+
+            RpcException exception = await this.InvokeFailingRpcAsync(
+                "RaiseEventReservedInstanceId",
+                CreateEmptyGetStateProvider(request.InstanceId),
+                client => client.RaiseEventAsync(request).ResponseAsync,
+                extension =>
+                {
+                    extension.Options.ValidateReservedInstanceIds = validate;
+                    extension.Options.ThrowStatusExceptionsOnRaiseEvent = throwStatusExceptions;
+                });
+
+            Assert.Equal(expected, exception.StatusCode);
+        }
+
         [Fact]
         [Trait("Category", PlatformSpecificHelpers.TestCategory)]
         public async Task TestGrpcListener_GetInstanceIncludesParentInstanceId()

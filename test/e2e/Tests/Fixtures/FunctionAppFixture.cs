@@ -74,7 +74,7 @@ public class FunctionAppFixture : IAsyncLifetime
         }
     }
 
-    public Task InitializeAsync()
+    public virtual Task InitializeAsync()
     {
         return this.functionAppProcess.InitializeAsync();
     }

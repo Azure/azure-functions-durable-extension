@@ -27,6 +27,7 @@
 ### New Features
 
 - Set `extensions.durableTask.httpSettings.allowAutomaticCookies` to `false` in `host.json` to stop the built-in Durable HTTP handler from storing and reusing response cookies. The default (`true`) preserves existing behavior. Explicit `Cookie` headers and returned `Set-Cookie` headers still work; apps that opt out and depend on downstream session or affinity cookies must manage them explicitly. Custom HTTP handlers are unaffected.
+- We recommend setting `extensions.durableTask.validateReservedInstanceIds` to `true` in `host.json` to reject IDs starting with `@` (reserved for entities) on the built-in HTTP orchestration starter and the HTTP, gRPC, and .NET `RaiseEvent` APIs. The default is `false` for compatibility. Use generated IDs or IDs that do not start with `@`. Before enabling validation, let affected workflows finish or migrate them at the application level to new IDs and redirect event senders.
 
 ### Bug Fixes
 

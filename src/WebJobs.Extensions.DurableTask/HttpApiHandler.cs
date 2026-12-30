@@ -982,6 +982,11 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
                 {
                     durableClient.ThrowIfOrchestratorFunctionIsDisabled(functionName);
 
+                    if (this.durableTaskOptions.ShouldRejectReservedInstanceId(id))
+                    {
+                        return request.CreateErrorResponse(HttpStatusCode.BadRequest, DurableClient.ReservedInstanceIdMessage);
+                    }
+
                     var instance = new OrchestrationInstance
                     {
                         InstanceId = id,
@@ -1209,6 +1214,11 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
             string instanceId,
             string eventName)
         {
+            if (this.durableTaskOptions.ShouldRejectReservedInstanceId(instanceId))
+            {
+                return request.CreateErrorResponse(HttpStatusCode.BadRequest, DurableClient.ReservedInstanceIdMessage);
+            }
+
             IDurableOrchestrationClient client = this.GetClient(request);
 
             // Log correlation information for client operations

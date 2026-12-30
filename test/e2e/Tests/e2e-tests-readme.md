@@ -140,6 +140,14 @@ See step #2 in `Running the E2E Tests` for instructions on running the tests aga
 
 It is important that the language and app name are compatible.
 
+#### Reserved orchestration instance IDs
+
+`ExternalEventTests` enables validation on its fixture-owned host. With `FunctionAppUrl` set
+(including localhost), the two reserved-ID tests skip unless `E2E_TEST_ALLOW_EXTERNAL_RESERVED_ID_TESTS=true`.
+Only opt in on a dedicated host with `extensions.durableTask.validateReservedInstanceIds` enabled
+in `host.json`; otherwise the start request can create an instance.
+`E2E_TEST_DURABLE_SYSTEM_KEY` supplies authentication only.
+
 #### .NET management-key exclusion
 
 `ManagementKeyTests` runs only for .NET isolated; the normal language skip

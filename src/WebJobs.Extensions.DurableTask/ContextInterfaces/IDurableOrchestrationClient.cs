@@ -186,7 +186,10 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
         /// <see cref="IDurableOrchestrationContext.WaitForExternalEvent{T}(string)"/> API.
         /// </para>
         /// </remarks>
-        /// <exception cref="ArgumentException">The instance id does not corespond to a valid orchestration instance.</exception>
+        /// <exception cref="ArgumentException">
+        /// <paramref name="instanceId"/> starts with <c>@</c> and <see cref="DurableTaskOptions.ValidateReservedInstanceIds"/>
+        /// is enabled, or the instance was not found and status checks are enabled.
+        /// </exception>
         /// <exception cref="InvalidOperationException">The orchestration instance with the provided instance id is not running.</exception>
         /// <param name="instanceId">The ID of the orchestration instance that will handle the event.</param>
         /// <param name="eventName">The name of the event.</param>
@@ -208,7 +211,10 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
         /// and the configuration setting <see cref="DurableTaskOptions.ThrowStatusExceptionsOnRaiseEvent"/>.
         /// </para>
         /// </remarks>
-        /// <exception cref="ArgumentException">The instance id does not corespond to a valid orchestration instance.</exception>
+        /// <exception cref="ArgumentException">
+        /// <paramref name="instanceId"/> starts with <c>@</c> and <see cref="DurableTaskOptions.ValidateReservedInstanceIds"/>
+        /// is enabled, or the instance was not found and status checks are enabled.
+        /// </exception>
         /// <exception cref="InvalidOperationException">The orchestration instance with the provided instance id is not running.</exception>
         /// <param name="taskHubName">The TaskHubName of the orchestration that will handle the event.</param>
         /// <param name="instanceId">The ID of the orchestration instance that will handle the event.</param>

@@ -654,6 +654,25 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
                 Times.Once());
         }
 
+        [Fact]
+        [Trait("Category", PlatformSpecificHelpers.TestCategory)]
+        public async Task RaiseEventAsync_RejectsReservedInstanceIdOnlyWhenEnabled()
+        {
+            (IDurableOrchestrationClient client, Mock<IOrchestrationServiceClient> serviceClient, DurableTaskExtension extension) = CreateClient();
+            extension.Options.ThrowStatusExceptionsOnRaiseEvent = false;
+            string instanceId = $"@{Guid.NewGuid():N}";
+
+            await client.RaiseEventAsync(client.TaskHubName, instanceId, "Approval", true);
+            serviceClient.Verify(
+                c => c.SendTaskOrchestrationMessageAsync(It.Is<TaskMessage>(m => m.OrchestrationInstance.InstanceId == instanceId)),
+                Times.Once());
+
+            extension.Options.ValidateReservedInstanceIds = true;
+            await Assert.ThrowsAsync<ArgumentException>(nameof(instanceId), () => client.RaiseEventAsync(instanceId, "Approval", true));
+            await Assert.ThrowsAsync<ArgumentException>(nameof(instanceId), () => client.RaiseEventAsync(client.TaskHubName, instanceId, "Approval", true));
+            serviceClient.VerifyNoOtherCalls();
+        }
+
         [Theory]
         [Trait("Category", PlatformSpecificHelpers.TestCategory)]
         [InlineData(false)]

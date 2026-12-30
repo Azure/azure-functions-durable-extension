@@ -159,6 +159,11 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
 
         public async override Task<P.RaiseEventResponse> RaiseEvent(P.RaiseEventRequest request, ServerCallContext context)
         {
+            if (this.extension.Options.ShouldRejectReservedInstanceId(request.InstanceId))
+            {
+                throw new RpcException(new Status(StatusCode.InvalidArgument, DurableClient.ReservedInstanceIdMessage));
+            }
+
             bool throwStatusExceptionsOnRaiseEvent = this.extension.Options.ThrowStatusExceptionsOnRaiseEvent ?? this.extension.DefaultDurabilityProvider.CheckStatusBeforeRaiseEvent;
 
             // Log correlation information for client operations
