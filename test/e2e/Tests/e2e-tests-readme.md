@@ -142,15 +142,11 @@ It is important that the language and app name are compatible.
 
 #### Reserved orchestration instance IDs
 
-With `FunctionAppUrl` unset, the `ExternalEventTests` fixture starts Core Tools, enables
-validation and runs both reserved-ID rejection tests. Any configured `FunctionAppUrl` (even
-a loopback URL) selects an independently managed host. xUnit skips both rejection tests
-unless the test runner sets `E2E_TEST_ALLOW_EXTERNAL_RESERVED_ID_TESTS=true`.
-
-Only opt in for a dedicated test host after setting `extensions.durableTask.validateReservedInstanceIds`
-to `true` in its `host.json`. The runner flag does not configure the host. Without validation,
-the start request can create an instance. For authenticated hosts, supply the Durable system key
-through `E2E_TEST_DURABLE_SYSTEM_KEY`; a key alone does not opt in.
+`ExternalEventTests` enables validation on its fixture-owned host. With `FunctionAppUrl` set
+(including localhost), the two reserved-ID tests skip unless `E2E_TEST_ALLOW_EXTERNAL_RESERVED_ID_TESTS=true`.
+Only opt in on a dedicated host with `extensions.durableTask.validateReservedInstanceIds` enabled
+in `host.json`; otherwise the start request can create an instance.
+`E2E_TEST_DURABLE_SYSTEM_KEY` supplies authentication only.
 
 #### .NET management-key exclusion
 

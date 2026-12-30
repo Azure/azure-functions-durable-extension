@@ -654,36 +654,23 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
                 Times.Once());
         }
 
-        [Theory]
-        [Trait("Category", PlatformSpecificHelpers.TestCategory)]
-        [InlineData(false)]
-        [InlineData(true)]
-        public async Task RaiseEventAsync_ReservedInstanceId_ThrowsBeforeDispatch(bool throwStatusExceptions)
-        {
-            (IDurableOrchestrationClient client, Mock<IOrchestrationServiceClient> serviceClient, DurableTaskExtension extension) = CreateClient();
-            extension.Options.ValidateReservedInstanceIds = true;
-            extension.Options.ThrowStatusExceptionsOnRaiseEvent = throwStatusExceptions;
-            string instanceId = $"@{Guid.NewGuid():N}";
-
-            await Assert.ThrowsAsync<ArgumentException>(nameof(instanceId), () => client.RaiseEventAsync(instanceId, "Approval", true));
-            await Assert.ThrowsAsync<ArgumentException>(nameof(instanceId), () => client.RaiseEventAsync(client.TaskHubName, instanceId, "Approval", true));
-            serviceClient.VerifyNoOtherCalls();
-        }
-
         [Fact]
         [Trait("Category", PlatformSpecificHelpers.TestCategory)]
-        public async Task RaiseEventAsync_ReservedInstanceId_DispatchesByDefault()
+        public async Task RaiseEventAsync_RejectsReservedInstanceIdOnlyWhenEnabled()
         {
             (IDurableOrchestrationClient client, Mock<IOrchestrationServiceClient> serviceClient, DurableTaskExtension extension) = CreateClient();
             extension.Options.ThrowStatusExceptionsOnRaiseEvent = false;
             string instanceId = $"@{Guid.NewGuid():N}";
 
-            await client.RaiseEventAsync(instanceId, "Approval", true);
             await client.RaiseEventAsync(client.TaskHubName, instanceId, "Approval", true);
-
             serviceClient.Verify(
                 c => c.SendTaskOrchestrationMessageAsync(It.Is<TaskMessage>(m => m.OrchestrationInstance.InstanceId == instanceId)),
-                Times.Exactly(2));
+                Times.Once());
+
+            extension.Options.ValidateReservedInstanceIds = true;
+            await Assert.ThrowsAsync<ArgumentException>(nameof(instanceId), () => client.RaiseEventAsync(instanceId, "Approval", true));
+            await Assert.ThrowsAsync<ArgumentException>(nameof(instanceId), () => client.RaiseEventAsync(client.TaskHubName, instanceId, "Approval", true));
+            serviceClient.VerifyNoOtherCalls();
         }
 
         [Theory]

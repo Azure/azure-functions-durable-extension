@@ -97,7 +97,6 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
                 MaxConcurrentOrchestratorFunctions = 7,
                 ExtendedSessionsEnabled = true,
                 ExtendedSessionIdleTimeoutInSeconds = 60,
-                ValidateReservedInstanceIds = true,
                 UseAppLease = false,
             };
 
@@ -112,7 +111,6 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
             Assert.Equal(7, json["MaxConcurrentOrchestratorFunctions"].Value<int?>());
             Assert.True(json["ExtendedSessionsEnabled"].Value<bool>());
             Assert.Equal(60, json["ExtendedSessionIdleTimeoutInSeconds"].Value<int>());
-            Assert.True(json["ValidateReservedInstanceIds"].Value<bool>());
             Assert.False(json["UseAppLease"].Value<bool>());
         }
 

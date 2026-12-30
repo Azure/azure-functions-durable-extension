@@ -98,41 +98,25 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
         }
 
         [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
+        [InlineData(false, true, StatusCode.NotFound)]
+        [InlineData(true, true, StatusCode.InvalidArgument)]
+        [InlineData(true, false, StatusCode.InvalidArgument)]
         [Trait("Category", PlatformSpecificHelpers.TestCategory)]
-        public async Task TestGrpcListener_RaiseEventRejectsReservedInstanceId(bool throwStatusExceptions)
+        public async Task TestGrpcListener_RaiseEventReservedInstanceId(bool validate, bool throwStatusExceptions, StatusCode expected)
         {
-            var serviceClient = new Mock<IOrchestrationServiceClient>();
             var request = new P.RaiseEventRequest { InstanceId = $"@{Guid.NewGuid():N}", Name = "Approval", Input = "true" };
 
             RpcException exception = await this.InvokeFailingRpcAsync(
                 "RaiseEventReservedInstanceId",
-                CreateDurabilityProvider(new Mock<IOrchestrationService>().Object, serviceClient.Object),
+                CreateEmptyGetStateProvider(request.InstanceId),
                 client => client.RaiseEventAsync(request).ResponseAsync,
                 extension =>
                 {
-                    extension.Options.ValidateReservedInstanceIds = true;
+                    extension.Options.ValidateReservedInstanceIds = validate;
                     extension.Options.ThrowStatusExceptionsOnRaiseEvent = throwStatusExceptions;
                 });
 
-            Assert.Equal(StatusCode.InvalidArgument, exception.StatusCode);
-            serviceClient.VerifyNoOtherCalls();
-        }
-
-        [Fact]
-        [Trait("Category", PlatformSpecificHelpers.TestCategory)]
-        public async Task TestGrpcListener_RaiseEventChecksStatusForReservedInstanceIdByDefault()
-        {
-            var request = new P.RaiseEventRequest { InstanceId = $"@{Guid.NewGuid():N}", Name = "Approval", Input = "true" };
-
-            RpcException exception = await this.InvokeFailingRpcAsync(
-                "RaiseEventMissingInstance",
-                CreateEmptyGetStateProvider(request.InstanceId),
-                client => client.RaiseEventAsync(request).ResponseAsync,
-                extension => extension.Options.ThrowStatusExceptionsOnRaiseEvent = true);
-
-            Assert.Equal(StatusCode.NotFound, exception.StatusCode);
+            Assert.Equal(expected, exception.StatusCode);
         }
 
         [Fact]

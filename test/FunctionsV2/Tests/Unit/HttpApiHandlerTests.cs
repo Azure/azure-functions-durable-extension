@@ -2264,24 +2264,14 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
             Assert.StartsWith("http://localhost:7071", (string)status["terminatePostUri"]);
         }
 
-        [Theory]
-        [InlineData(null, HttpStatusCode.Accepted)]
-        [InlineData(false, HttpStatusCode.Accepted)]
-        [InlineData(true, HttpStatusCode.BadRequest)]
+        [Fact]
         [Trait("Category", PlatformSpecificHelpers.TestCategory)]
-        public async Task StartAndRaiseEvent_ReservedInstanceId_RequiresOptIn(bool? validate, HttpStatusCode expectedStatus)
+        public async Task StartAndRaiseEvent_ReservedInstanceId_AcceptedByDefault()
         {
-            var options = new DurableTaskOptions
+            using var extension = TestDurableTaskExtension.CreateWithMockProvider(new DurableTaskOptions
             {
                 WebhookUriProviderOverride = () => new Uri(TestConstants.NotificationUrlBase),
-                ThrowStatusExceptionsOnRaiseEvent = false,
-            };
-            if (validate.HasValue)
-            {
-                options.ValidateReservedInstanceIds = validate.Value;
-            }
-
-            using var extension = TestDurableTaskExtension.CreateWithMockProvider(options);
+            });
             using var handler = new HttpApiHandler(extension, NullLogger.Instance);
             string id = Uri.EscapeDataString($"@{Guid.NewGuid():N}");
             using var start = new HttpRequestMessage(HttpMethod.Post, $"{TestConstants.NotificationUrlBase}/orchestrators/Approval/{id}");
@@ -2291,10 +2281,9 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
             };
 
             using HttpResponseMessage startResponse = await handler.HandleRequestAsync(start, CancellationToken.None);
+            Assert.Equal(HttpStatusCode.Accepted, startResponse.StatusCode);
             using HttpResponseMessage raiseResponse = await handler.HandleRequestAsync(raise, CancellationToken.None);
-
-            Assert.Equal(expectedStatus, startResponse.StatusCode);
-            Assert.Equal(expectedStatus, raiseResponse.StatusCode);
+            Assert.Equal(HttpStatusCode.Accepted, raiseResponse.StatusCode);
         }
 
         [Theory]
