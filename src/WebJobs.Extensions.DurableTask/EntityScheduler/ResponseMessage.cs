@@ -61,15 +61,17 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
 
                 // This path assumes a runtime-generated entity response from the protected task hub.
                 // ExceptionType is recorded by SetExceptionResult, separately from any JSON $type metadata.
-                // Dynamic type resolution is intentional: a fixed type allowlist would break propagation of
-                // customer-defined exceptions. Do not route arbitrary untrusted response metadata here.
-                // The cast and catch below provide a best-effort fallback, not a security boundary:
-                // deserialization can construct objects before the cast. Backend write access must be trusted.
+                // Verify the resolved root type derives from Exception before deserialization to avoid
+                // constructing arbitrary non-Exception CLR types; nested object graphs still rely on the
+                // protected task hub trust boundary.
                 // See "Task Hub Trust Boundary and Exception Serialization" in this extension's README.md.
                 try
                 {
                     var type = Type.GetType(this.ExceptionType, true);
-                    e = (Exception)errorDataConverter.Deserialize(this.Result, type);
+                    if (typeof(Exception).IsAssignableFrom(type))
+                    {
+                        e = (Exception)errorDataConverter.Deserialize(this.Result, type);
+                    }
                 }
                 catch
                 {

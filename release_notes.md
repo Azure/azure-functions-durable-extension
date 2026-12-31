@@ -30,6 +30,10 @@
 
 ### Bug Fixes
 
+- Verify `ResponseMessage.GetResult<T>` resolves an `Exception` type before deserializing entity error responses.
+
 ### Breaking Changes
+
+- Orchestration start, restart, and raise-event APIs across HTTP, gRPC, `DurableClient`, and `DurableEntityContext` now reject leading-`@` instance IDs and orchestration names (reserved for Durable Entities), and HTTP/gRPC start requests reject invalid characters and instance IDs exceeding 256 characters. Existing in-flight orchestrations with a leading-`@` ID will no longer receive external events after upgrading and may remain waiting indefinitely; let affected workflows finish or migrate them to valid IDs before upgrading (changing an event sender's ID does not rename an existing instance). Non-leading `@` IDs (such as `order@42`), entity client APIs, and `CleanEntityStorageAsync` are unaffected.
 
 ### Dependency Updates
