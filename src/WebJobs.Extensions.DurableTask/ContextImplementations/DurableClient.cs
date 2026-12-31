@@ -30,6 +30,8 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
 #pragma warning restore 618
     {
         internal const string SourceInstanceIdTag = "MS_DurableFunctions_SourceInstanceId";
+        internal const string ReservedOrchestrationNameMessage = "Orchestration names must not start with @.";
+        internal const string ReservedInstanceIdMessage = "Orchestration instance IDs must not start with @.";
 
         private const int MaxInstanceIdLength = 256;
 
@@ -178,6 +180,8 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
         /// <inheritdoc />
         async Task<string> IDurableOrchestrationClient.StartNewAsync<T>(string orchestratorFunctionName, string instanceId, T input)
         {
+            ValidateOrchestrationFunctionName(orchestratorFunctionName, nameof(orchestratorFunctionName));
+
             if (this.ClientReferencesCurrentApp(this))
             {
                 this.config?.ThrowIfFunctionDoesNotExist(orchestratorFunctionName, FunctionType.Orchestrator);
@@ -189,18 +193,9 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
             {
                 instanceId = Guid.NewGuid().ToString("N");
             }
-            else if (instanceId.StartsWith("@"))
+            else
             {
-                throw new ArgumentException(nameof(instanceId), "Orchestration instance ids must not start with @.");
-            }
-            else if (instanceId.Any(IsInvalidCharacter))
-            {
-                throw new ArgumentException(nameof(instanceId), "Orchestration instance ids must not contain /, \\, #, ?, or control characters.");
-            }
-
-            if (instanceId.Length > MaxInstanceIdLength)
-            {
-                throw new ArgumentException($"Instance ID lengths must not exceed {MaxInstanceIdLength} characters.");
+                ValidateOrchestrationInstanceId(instanceId, nameof(instanceId));
             }
 
             return await this.CreateOrchestrationInstanceAndTraceAsync(orchestratorFunctionName, instanceId, input, tags: null, "NewInstance");
@@ -210,6 +205,42 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
         {
             OverridableStates overridableStates = this.durableTaskOptions.OverridableExistingInstanceStates;
             return overridableStates.ToDedupeStatuses();
+        }
+
+        internal static void ValidateOrchestrationFunctionName(string functionName, string paramName)
+        {
+            if (functionName != null && functionName.StartsWith("@"))
+            {
+                throw new ArgumentException(ReservedOrchestrationNameMessage, paramName);
+            }
+        }
+
+        internal static void ValidateNotReservedInstanceId(string instanceId, string paramName)
+        {
+            if (instanceId != null && instanceId.StartsWith("@"))
+            {
+                throw new ArgumentException(ReservedInstanceIdMessage, paramName);
+            }
+        }
+
+        internal static void ValidateOrchestrationInstanceId(string instanceId, string paramName)
+        {
+            if (instanceId == null)
+            {
+                return;
+            }
+
+            ValidateNotReservedInstanceId(instanceId, paramName);
+
+            if (instanceId.Any(IsInvalidCharacter))
+            {
+                throw new ArgumentException("Orchestration instance IDs must not contain /, \\, #, ?, or control characters.", paramName);
+            }
+
+            if (instanceId.Length > MaxInstanceIdLength)
+            {
+                throw new ArgumentException($"Instance ID lengths must not exceed {MaxInstanceIdLength} characters.", paramName);
+            }
         }
 
         private static bool IsInvalidCharacter(char c)
@@ -225,6 +256,8 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
             {
                 throw new ArgumentNullException(nameof(eventName));
             }
+
+            ValidateNotReservedInstanceId(instanceId, nameof(instanceId));
 
             return this.RaiseEventInternalAsync(this.client, this.TaskHubName, instanceId, eventName, eventData, this.CheckStatusBeforeRaiseEvent);
         }
@@ -242,6 +275,8 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
             {
                 throw new ArgumentNullException(nameof(eventName));
             }
+
+            ValidateNotReservedInstanceId(instanceId, nameof(instanceId));
 
             if (string.IsNullOrEmpty(connectionName))
             {
@@ -1294,9 +1329,13 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
 
         private async Task<string> RestartCoreAsync(string sourceInstanceId, string newInstanceId, string version)
         {
+            ValidateNotReservedInstanceId(sourceInstanceId, nameof(sourceInstanceId));
+            ValidateNotReservedInstanceId(newInstanceId, nameof(newInstanceId));
+
             // GetOrchestrationInstanceStateAsync will throw ArgumentException if the provided instance ID is not found.
             OrchestrationState state = await this.GetOrchestrationInstanceStateAsync(sourceInstanceId);
 
+            ValidateOrchestrationFunctionName(state.Name, nameof(sourceInstanceId));
             this.ThrowIfOrchestratorFunctionIsDisabled(state.Name);
 
             JToken input = ParseToJToken(state.Input);
@@ -1331,20 +1370,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
                 throw new ArgumentException("A new orchestration instance ID must be provided.", nameof(newInstanceId));
             }
 
-            if (newInstanceId.StartsWith("@"))
-            {
-                throw new ArgumentException("Orchestration instance IDs must not start with @.", nameof(newInstanceId));
-            }
-
-            if (newInstanceId.Any(IsInvalidCharacter))
-            {
-                throw new ArgumentException("Orchestration instance IDs must not contain /, \\, #, ?, or control characters.", nameof(newInstanceId));
-            }
-
-            if (newInstanceId.Length > MaxInstanceIdLength)
-            {
-                throw new ArgumentException($"Instance ID lengths must not exceed {MaxInstanceIdLength} characters.", nameof(newInstanceId));
-            }
+            ValidateOrchestrationInstanceId(newInstanceId, nameof(newInstanceId));
         }
 
         /// <inheritdoc/>

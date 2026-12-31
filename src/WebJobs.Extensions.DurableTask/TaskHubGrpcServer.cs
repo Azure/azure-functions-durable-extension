@@ -59,6 +59,13 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
         {
             try
             {
+                DurableClient.ValidateOrchestrationFunctionName(request.Name, nameof(request.Name));
+
+                if (!string.IsNullOrEmpty(request.InstanceId))
+                {
+                    DurableClient.ValidateOrchestrationInstanceId(request.InstanceId, nameof(request.InstanceId));
+                }
+
                 if (this.GetClient(context) is DurableClient durableClient)
                 {
                     durableClient.ThrowIfOrchestratorFunctionIsDisabled(request.Name);
@@ -159,6 +166,11 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
 
         public async override Task<P.RaiseEventResponse> RaiseEvent(P.RaiseEventRequest request, ServerCallContext context)
         {
+            if (request.InstanceId.StartsWith("@"))
+            {
+                throw new RpcException(new Status(StatusCode.InvalidArgument, DurableClient.ReservedInstanceIdMessage));
+            }
+
             bool throwStatusExceptionsOnRaiseEvent = this.extension.Options.ThrowStatusExceptionsOnRaiseEvent ?? this.extension.DefaultDurabilityProvider.CheckStatusBeforeRaiseEvent;
 
             // Log correlation information for client operations
@@ -526,6 +538,11 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
 
         public override async Task<P.RestartInstanceResponse> RestartInstance(P.RestartInstanceRequest request, ServerCallContext context)
         {
+            if (request.InstanceId.StartsWith("@"))
+            {
+                throw new RpcException(new Status(StatusCode.InvalidArgument, DurableClient.ReservedInstanceIdMessage));
+            }
+
             this.LogClientOperationReceived(context, "Restart", request.InstanceId);
 
             try

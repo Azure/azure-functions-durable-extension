@@ -30,6 +30,8 @@
 
 ### Bug Fixes
 
+- Enforce reserved `@`-prefix and orchestration instance ID validation across HTTP, gRPC, `DurableClient`, and `DurableEntityContext` orchestration entry points, and verify `ResponseMessage.GetResult<T>` resolves an `Exception` type before deserializing entity error responses.
+
 ### Breaking Changes
 
 ### Dependency Updates

@@ -459,13 +459,15 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
         {
             this.ThrowIfInvalidAccess();
 
+            DurableClient.ValidateOrchestrationFunctionName(functionName, nameof(functionName));
+
             if (string.IsNullOrEmpty(instanceId))
             {
                 instanceId = Guid.NewGuid().ToString();
             }
-            else if (instanceId.StartsWith("@"))
+            else
             {
-                throw new ArgumentException(nameof(instanceId), "Orchestration instance ids must not start with @");
+                DurableClient.ValidateNotReservedInstanceId(instanceId, nameof(instanceId));
             }
 
             using var startOrchestrationActivity = TraceHelper.StartActivityForEntityStartingAnOrchestration(

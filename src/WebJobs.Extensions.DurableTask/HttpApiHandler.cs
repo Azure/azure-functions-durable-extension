@@ -960,9 +960,14 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
         {
             try
             {
+                DurableClient.ValidateOrchestrationFunctionName(functionName, nameof(functionName));
+
                 IDurableOrchestrationClient client = this.GetClient(request);
 
                 var queryNameValuePairs = request.GetQueryNameValuePairs();
+
+                string id = string.IsNullOrEmpty(instanceId) ? Guid.NewGuid().ToString("N") : instanceId;
+                DurableClient.ValidateOrchestrationInstanceId(id, nameof(instanceId));
 
                 string json = null;
                 object input = null;
@@ -972,8 +977,6 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
                     json = await request.Content.ReadAsStringAsync();
                     input = JsonConvert.DeserializeObject(json, this.messageDataConverter.JsonSettings);
                 }
-
-                string id = string.IsNullOrEmpty(instanceId) ? Guid.NewGuid().ToString("N") : instanceId;
 
                 // Log correlation information for client operations
                 this.LogClientOperationReceived(request, "StartOrchestration", id);
@@ -1090,6 +1093,11 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
             string instanceId,
             bool useOptions)
         {
+            if (instanceId != null && instanceId.StartsWith("@"))
+            {
+                return request.CreateErrorResponse(HttpStatusCode.BadRequest, DurableClient.ReservedInstanceIdMessage);
+            }
+
             this.LogClientOperationReceived(request, "Restart", instanceId);
 
             try
@@ -1209,6 +1217,11 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
             string instanceId,
             string eventName)
         {
+            if (instanceId != null && instanceId.StartsWith("@"))
+            {
+                return request.CreateErrorResponse(HttpStatusCode.BadRequest, DurableClient.ReservedInstanceIdMessage);
+            }
+
             IDurableOrchestrationClient client = this.GetClient(request);
 
             // Log correlation information for client operations
