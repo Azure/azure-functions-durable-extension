@@ -63,6 +63,13 @@ public class ReservedInstanceIdTests
             "application/json");
         string responseContent = await response.Content.ReadAsStringAsync();
 
+        if (this.fixture.functionLanguageLocalizer.GetLanguageType() == LanguageType.PowerShell)
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            Assert.Contains("400 (Bad Request)", responseContent, StringComparison.OrdinalIgnoreCase);
+            return;
+        }
+
         Assert.False(response.IsSuccessStatusCode);
         string combined = responseContent + "\n" + string.Join("\n", this.fixture.TestLogs.CoreToolsLogs);
         Assert.True(

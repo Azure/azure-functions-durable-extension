@@ -263,6 +263,50 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
 
         [Fact]
         [Trait("Category", PlatformSpecificHelpers.TestCategory)]
+        public async Task TaskHubGrpcServer_RestartInstance_PersistedReservedName_ReturnsInvalidArgument()
+        {
+            const string InstanceId = "existing-valid-id";
+            var serviceClient = new Mock<IOrchestrationServiceClient>(MockBehavior.Strict);
+            serviceClient
+                .Setup(c => c.GetOrchestrationStateAsync(InstanceId, false))
+                .ReturnsAsync(new List<OrchestrationState>
+                {
+                    new OrchestrationState
+                    {
+                        OrchestrationInstance = new OrchestrationInstance { InstanceId = InstanceId, ExecutionId = "exec-1" },
+                        Name = "@counter",
+                        OrchestrationStatus = OrchestrationStatus.Completed,
+                    },
+                });
+
+            using DurableTaskExtension extension = CreateExtension(serviceClient.Object);
+            ILocalGrpcListener listener = LocalGrpcListener.Create(extension, LocalGrpcListenerMode.AspNetCore);
+            try
+            {
+                await listener.StartAsync(CancellationToken.None);
+                using GrpcChannel channel = GrpcChannel.ForAddress(listener.ListenAddress);
+                var grpcClient = new P.TaskHubSidecarService.TaskHubSidecarServiceClient(channel);
+
+                RpcException ex = await Assert.ThrowsAsync<RpcException>(
+                    () => grpcClient.RestartInstanceAsync(new P.RestartInstanceRequest
+                    {
+                        InstanceId = InstanceId,
+                        RestartWithNewInstanceId = true,
+                    }).ResponseAsync);
+
+                Assert.Equal(StatusCode.InvalidArgument, ex.StatusCode);
+                Assert.Contains("must not start with @", ex.Status.Detail);
+                serviceClient.Verify(c => c.GetOrchestrationStateAsync(InstanceId, false), Times.Once());
+                serviceClient.VerifyNoOtherCalls();
+            }
+            finally
+            {
+                await listener.StopAsync(CancellationToken.None);
+            }
+        }
+
+        [Fact]
+        [Trait("Category", PlatformSpecificHelpers.TestCategory)]
         public void DurableEntityContext_StartNewOrchestration_RejectsReservedNameAndInstanceId()
         {
             var serviceClient = new Mock<IOrchestrationServiceClient>(MockBehavior.Strict);
@@ -352,7 +396,7 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
 
             public NonExceptionSentinel()
             {
-                Interlocked.Increment(ref constructedCount);
+                OnConstructed();
             }
 
             public static int ConstructedCount => Volatile.Read(ref constructedCount);
@@ -360,6 +404,8 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask.Tests
             public string Value { get; set; }
 
             public static void Reset() => Interlocked.Exchange(ref constructedCount, 0);
+
+            private static void OnConstructed() => Interlocked.Increment(ref constructedCount);
         }
 
         private sealed class CustomEntityTestException : Exception

@@ -554,6 +554,12 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
             {
                 throw new RpcException(new Status(StatusCode.InvalidArgument, ex.Message));
             }
+            catch (ArgumentException ex) when (
+                ex.Message.StartsWith(DurableClient.ReservedOrchestrationNameMessage, StringComparison.Ordinal)
+                || ex.Message.StartsWith(DurableClient.ReservedInstanceIdMessage, StringComparison.Ordinal))
+            {
+                throw new RpcException(new Status(StatusCode.InvalidArgument, ex.Message));
+            }
             catch (ArgumentException ex)
             {
                 // Thrown when th instanceId is not found.

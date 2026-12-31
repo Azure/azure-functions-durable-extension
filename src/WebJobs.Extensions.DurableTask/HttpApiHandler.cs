@@ -1154,7 +1154,9 @@ namespace Microsoft.Azure.WebJobs.Extensions.DurableTask
             {
                 return request.CreateErrorResponse(HttpStatusCode.BadRequest, e.Message, e);
             }
-            catch (ArgumentException e) when (useOptions && e.ParamName == "newInstanceId")
+            catch (ArgumentException e) when (
+                (useOptions && e.ParamName == "newInstanceId")
+                || e.Message.StartsWith(DurableClient.ReservedOrchestrationNameMessage, StringComparison.Ordinal))
             {
                 return request.CreateErrorResponse(HttpStatusCode.BadRequest, e.Message, e);
             }
