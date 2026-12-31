@@ -63,10 +63,23 @@ public class ReservedInstanceIdTests
             "application/json");
         string responseContent = await response.Content.ReadAsStringAsync();
 
-        if (this.fixture.functionLanguageLocalizer.GetLanguageType() == LanguageType.PowerShell)
+        LanguageType language = this.fixture.functionLanguageLocalizer.GetLanguageType();
+        if (language == LanguageType.PowerShell)
         {
             Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
             Assert.Contains("400 (Bad Request)", responseContent, StringComparison.OrdinalIgnoreCase);
+            return;
+        }
+
+        if (language == LanguageType.Python)
+        {
+            // Python's durable SDK maps any HTTP 400 from raiseEvent to a fixed exception message
+            // (whereas 404 maps to "No instance with ID ... found" and 202 succeeds).
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            Assert.True(
+                responseContent.Contains("must not start with @", StringComparison.OrdinalIgnoreCase)
+                || responseContent.Contains("Only application/json request content is supported", StringComparison.OrdinalIgnoreCase),
+                $"Expected HTTP 400 rejection from Python raise_event, but got status {response.StatusCode} and body: '{responseContent}'.");
             return;
         }
 
